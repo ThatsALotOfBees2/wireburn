@@ -115,6 +115,7 @@ h2{font:italic 700 40px/1 'Chakra Petch',sans-serif;margin:0}
 .sfoot{display:flex;justify-content:space-between;gap:12px;margin-top:20px;flex-wrap:wrap}
 .tip{color:var(--dim);font-size:14px;margin:12px 0 0}
 .note{color:var(--dim);font-size:14px;margin:14px 0 0}
+.gpuwarn{color:#ffb38a;border-left:3px solid #ff5a36;padding:6px 0 6px 10px;max-width:46em}
 .stats{font-size:20px;margin:0 0 22px}.stats b{color:var(--hot)}
 .mgrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px;align-items:start;margin-bottom:22px}.mgrid .keys{margin:0}
 @media(max-width:720px){.mgrid{grid-template-columns:minmax(0,1fr)}}
@@ -250,6 +251,13 @@ const renderer=new THREE.WebGLRenderer({antialias:false,alpha:false,stencil:fals
 $('game').appendChild(renderer.domElement);
 WB.T.init(renderer);
 const cv=renderer.domElement;
+// software-rendering guard: when the browser isn't using the graphics card (hardware acceleration off, or a Chromium
+// GPU-process crash fallback) WebGL runs on the CPU and the game is choppy whatever the settings. Say so on the menu.
+(()=>{try{const gl=renderer.getContext(),x=gl.getExtension('WEBGL_debug_renderer_info'),r=String((x&&gl.getParameter(x.UNMASKED_RENDERER_WEBGL))||gl.getParameter(gl.RENDERER)||'');
+  if(/swiftshader|basic render|llvmpipe|softpipe|software/i.test(r)){const w=document.createElement('p');w.className='note gpuwarn';w.id='gpuwarn';
+    w.textContent="Your browser isn't using your graphics card right now, so the game will be choppy. Fully close and reopen the browser, or turn on hardware acceleration in its settings.";
+    // the menu footer is rebuilt after this runs (mp.js moves #mnote), so keep the warning just above the note
+    const place=()=>{const n=$('mnote');if(n&&n.parentNode&&w.nextSibling!==n)n.parentNode.insertBefore(w,n)};place();setTimeout(place,0);setTimeout(place,1500)}}catch(e){}})();
 const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(90,1,.05,1200);
 camera.rotation.order='YXZ';scene.add(camera);
