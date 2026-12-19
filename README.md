@@ -1,34 +1,56 @@
 # Wireburn
 
-A fast, rain-soaked neon-city FPS that runs in your browser. Parkour pilot with a blade and sidearm, plus a callable mech frame.
+A first-person blade-and-gun movement shooter that runs in the browser. Slide, dash, vault, wallrun and grapple through a
+rain-soaked neon city, cut down drones and armoured bots, parry shots back, and call down a giant mech. Play solo waves, or
+multiplayer with friends: free-for-all, 1v1 duels, 3v3 squads and 5v5 teams.
 
 **Play:** https://thatsalotofbees2.github.io/wireburn/
 
-Needs a mouse and keyboard. Click the game to lock the mouse; Esc pauses.
+Open the page and pick **Solo** (then **Play**), or **Multiplayer** to see who is online and join a room. A mouse and keyboard
+are needed.
 
-## Controls
+## Controls (rebind them in Settings)
 
 | Key | Action |
 | --- | --- |
-| W A S D | Move (you always run) |
-| Space | Jump / double jump, vault ledges, wallrun (in a frame: jetpack) |
-| Left Shift | Dash (2 charges, works in the air) |
-| C | Slide; in the air, ground slam |
-| Left click | Blade, lunges at nearby enemies (in a frame: fire) |
+| W A S D | Move |
+| Space | Jump / wallrun (in a mech: jetpack) |
+| Shift | Dash |
+| C | Slide / ground slam |
+| Left mouse | Blade (in a mech: fire) |
 | Q (hold) | Sidearm |
 | R | Reload |
-| F | Parry; time it just before a hit lands |
-| Right click | Grapple (in a frame: rockets) |
-| V | Call your frame |
-| E | Get in / out of your frame |
+| F | Parry |
+| Right mouse | Grapple (in a mech: rockets) |
+| V | Call your mech |
+| E | Get in / out of the mech |
+| Esc | Pause |
 
-All keys can be rebound in Settings.
+## How multiplayer works
 
-## Multiplayer
+There is no game server. The players' browsers connect straight to each other (WebRTC, peer to peer) with the
+[Trystero](https://github.com/dmotz/trystero) library. To find each other they use a few public Nostr relays, which only pass the
+short connection handshake along; everything in the game then goes directly between browsers. Nobody needs an account, an e-mail
+or a key, and nothing is installed.
 
-Free-for-all, 1v1, 3v3 and 5v5, with a live server list, public rooms, and private rooms joined by code. Multiplayer on this site is coming in the next update; solo works now.
+- Everyone who opens this page shares one lobby: the server list shows who is online and the public rooms. A private room is not
+  listed; friends join it with its code.
+- If no relay can be reached (offline, or a network that blocks them), the Multiplayer tab says it isn't available and solo still
+  works. **Retry** reloads the page.
+
+Limits:
+
+- There is no relay (TURN) server for the game data. Two players behind strict networks (some school, office or mobile networks,
+  symmetric NAT) may not be able to connect to each other; try another network.
+- Every player connects to every other player: in the lobby (up to 64 players online at once) and in a room. A 4-player match
+  uses about 15 to 30 KB/s upload per player (the room's host sends the most).
+- The players you connect with can see your IP address, as in any peer-to-peer game. The public relays see it too.
+- There is no referee: each browser checks the hits it receives against limits, but a modified client can still cheat.
+- A player who closes the tab leaves at once; one whose connection drops disappears after about 9 seconds.
 
 ## Credits
 
-- Sound effects by [Kenney](https://kenney.nl) (CC0)
-- [three.js](https://threejs.org) (MIT)
+- Sound effects: [Kenney](https://kenney.nl) (CC0), see `sfx/LICENSE-kenney.txt`.
+- [three.js](https://threejs.org) r128 (MIT), loaded from cdnjs and jsDelivr.
+- [Trystero](https://github.com/dmotz/trystero) 0.27.0 (MIT) and its dependency @noble/secp256k1 (MIT), loaded from jsDelivr.
+- Font: Chakra Petch (SIL Open Font License), from Google Fonts.
