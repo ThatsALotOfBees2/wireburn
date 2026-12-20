@@ -475,7 +475,9 @@ if(matchMedia('(pointer:coarse)').matches&&!matchMedia('(pointer:fine)').matches
 /* ---------- combat ---------- */
 const ray=new THREE.Raycaster();
 function los(a,b){const d=b.clone().sub(a),L=d.length();return !rayHit(a,d.divideScalar(L),L-.05)}
-function hurt(d,from){if(from)dmgDir(from);styleHit();if(inMech){frame.hp-=d;shake=Math.max(shake,.15);if(frame.hp<=0)eject()}else{P.hp-=d;P.hurtT=0;$('dmg').style.opacity=.9;if(P.hp<=0)die()}}
+// bots get +5% health and damage every wave after the first (compounding); off in multiplayer
+function waveK(){return window.WB&&WB.mp&&WB.mp.live?1:Math.pow(1.05,Math.max(0,wave-1))}
+function hurt(d,from){d*=waveK();if(from)dmgDir(from);styleHit();if(inMech){frame.hp-=d;shake=Math.max(shake,.15);if(frame.hp<=0)eject()}else{P.hp-=d;P.hurtT=0;$('dmg').style.opacity=.9;if(P.hp<=0)die()}}
 function damage(e,d){if(e.mp){MP.damage(e,d);return}if(e.dead)return;e.hp-=d;hitMark(e.hp<=0);e.flash=.09;if(!frame)core=Math.min(100,core+cm()*d*.05);if(e.hp<=0)kill(e)}
 function kill(e){e.dead=true;ACT.kill(e);eMeshes=eMeshes.filter(m=>m.userData.e!==e);enemies.splice(enemies.indexOf(e),1);kills++;award(e);
   if(e.type==='runner')boom(e.center(),2.6);sfx('kill',.7)||snd(.6,300,.7);if(!frame)core=Math.min(100,core+cm()*(e.type==='mech'?25:5))}
@@ -537,7 +539,7 @@ function spawnRunner(){const e={type:'runner',pos:groundSpawn(.6),vel:new V3(),r
 function spawnMech(){let p=groundSpawn(1.6);
   const e={type:'mech',pos:p,vel:new V3(),r:1.6,h:6,step:1.2,ground:true,hp:1200,rad:2.6,cd:R(2,4),burst:0,bt:0,ph:0,g:makeFrame(0x34303e,0x1d1a25,0xff2a1a)};
   e.center=()=>e.pos.clone().add(new V3(0,3.5,0));if(FRG)WB.frames.enemy(e,FRG);reg(e)}
-function reg(e){e.mats=[];e.flash=0;for(const m of e.g.userData.hit){m.userData.e=e;eMeshes.push(m)}enemies.push(e);ACT.add(e)}
+function reg(e){e.hp*=waveK();e.mats=[];e.flash=0;for(const m of e.g.userData.hit){m.userData.e=e;eMeshes.push(m)}enemies.push(e);ACT.add(e)}
 function target(){return inMech?frame.pos.clone().add(new V3(0,4,0)):P.pos.clone().add(new V3(0,1.2,0))}
 function updEnemies(dt){
   const tg=target(),tv=inMech?frame.vel:P.vel;
@@ -572,7 +574,7 @@ function updEnemies(dt){
       if(e.burst>0){e.bt-=dt;if(e.bt<=0){e.bt=.18;e.burst--;const from=c.clone().add(new V3(0,1.2,0)).addScaledVector(new V3(-fl.z,0,fl.x),e.burst%2?1.8:-1.8);
         const aim=tg.clone().addScaledVector(tv,L/24*.5).sub(from).normalize();aim.x+=R(-.04,.04);aim.y+=R(-.03,.03);fire('e',from,aim.normalize(),24,18,3.5,0xffa040,.4);e.kick=e.burst%2?1:-1;sfx('rocket',.3,.7)||snd(.2,600,.2)}}}
     }}
-  if(!MP.live&&!enemies.length&&!pick){if(FRG)WB.frames.plan(wave+1);if(wave>=1&&pickedWave!==wave){pickedWave=wave;openPick()}if(!pick)waveT-=dt;if(waveT<=0){wave++;chal('wave',wave);for(let i=0;i<2+wave;i++)spawnDrone();for(let i=0;i<1+Math.floor(wave*1.2);i++)spawnRunner();for(let i=0;i<Math.floor((wave-1)/2);i++)spawnMech();hint('Wave '+wave);waveT=3}}
+  if(!MP.live&&!enemies.length&&!pick){if(FRG)WB.frames.plan(wave+1);if(wave>=1&&pickedWave!==wave){pickedWave=wave;openPick()}if(!pick)waveT-=dt;if(waveT<=0){wave++;chal('wave',wave);for(let i=0;i<2+wave;i++)spawnDrone();for(let i=0;i<1+Math.floor(wave*1.2);i++)spawnRunner();for(let i=0;i<Math.floor((wave-1)/2);i++)spawnMech();hint(wave>1?'Wave '+wave+' · bots +'+Math.round((waveK()-1)*100)+'%':'Wave '+wave);waveT=3}}
 }
 
 /* ---------- frame ---------- */
