@@ -5,10 +5,13 @@
    between the players' browsers: Trystero (MIT, loaded from jsDelivr at run time, exact version pinned) finds the other players
    through 7 public Nostr relays (only encrypted connection offers pass through them; no accounts, no keys, no server of ours), then
    every game message goes browser to browser. Semantics mirror dev/roomshim.js, which mp.js was verified against:
-   - Lobby = the namespace itself (one P2P room for the app); join(name) = a separate P2P room; my peer id is the same in all of them.
-   - presence(patch): merges per top-level field (null removes), keys /^[A-Za-z_][A-Za-z0-9_-]*$/, whole object <= 4 KiB as UTF-8
-     JSON (else rejects {code:'invalid_argument'}); resolves at once. The absolute state goes to every peer, coalesced (<= ~33 writes/s;
-     an unchanged state is not re-sent), and in full to each peer that connects.
+   - Lobby = the namespace itself (one P2P room for the app); join(name) = a separate P2P room. The lobby and the first join of a
+     name use the page's peer id; joining a name this page was in before uses a fresh peer id (Trystero keeps handshake state for an
+     id that just left for up to ~60 s, and the same id coming back would be cut off from the players who stayed). mp.js never
+     compares ids across rooms (it reads its own room id from sameTab). Two join(name) calls in flight share one promise.
+   - presence(patch): merges per top-level field (null removes; a '__proto__' key is ignored), keys /^[A-Za-z_][A-Za-z0-9_-]*$/, whole
+     object <= 4 KiB as UTF-8 JSON (else rejects {code:'invalid_argument'}); resolves at once. The absolute state goes to every peer,
+     coalesced (<= ~33 writes/s; an unchanged state is not re-sent), and in full to each peer that connects.
    - peers(): frozen snapshot, you included (isMe/sameTab true): {peer,by:null,isMe,sameTab,kind:'viewer',guest:false,presence (frozen),
      updatedAt}; updatedAt = this tab's Date.now() when that peer's presence last CHANGED (an identical state is no update).
    - onPeers(fn,onErr) -> unsubscribe: {peers,joined,left,updated} at most once per microtask burst; the first delivery presents
@@ -16,46 +19,55 @@
    - connected(): navigator.onLine and at least one signaling relay socket open. Peers already linked keep playing while it is false;
      only finding new peers needs the relays.
    - Everything from a peer is untrusted: a message over 4097 B, a presence that is not a plain object, has a bad key or a null field,
-     or an unknown message type is dropped; <= 60 messages/s per peer (burst 120), extras dropped; a peer's ask for my state is
-     answered at most once a second. A heartbeat goes out every 3 s; a peer silent for 9 s is dropped (if it was only stalled, its
-     next heartbeat asks for its state again and it rejoins).
+     is nested deeper than 16 levels, or an unknown message type is dropped; <= 60 messages/s per peer (burst 120), extras dropped; a
+     peer's ask for my state is answered at most once a second. A heartbeat goes out every 3 s; a peer silent for 30 s is dropped, as
+     in roomshim (a closed tab says bye at once, a lost link ends within ~10 s; a peer that was only stalled asks for state again with
+     its next heartbeat and rejoins).
    - use('room') resolves null (mp.js then shows its "Multiplayer isn't available here" panel, solo unaffected) when WebRTC or the
      library is missing or no relay answers within 15 s. Errors use the codes mp.js classifies: invalid_argument, limit_reached,
      upstream_error (a room whose P2P setup broke; mp.js goes back to the server list).
+   - Not provided (mp.js uses none of them): emit/on topics. sendToClaudeSession / canSendToClaudeSession answer as roomshim's do.
    Debug: ?net=nostr (default) | mqtt | torrent picks the signaling strategy; ?net=offline points it at a closed local port (relays
-   unreachable); any other value = unavailable. window.__p2p holds counters for tests (no peer data). */
+   unreachable); any other value = unavailable. Tests: window.__p2pApp (set by dev/p2ptest.hooks on dev pages) or ?app=test<...>
+   moves the page into a separate test lobby and rooms, away from real players. window.__p2p holds counters (no peer data). */
 (function(){
 'use strict';
 if(window.claude&&typeof window.claude.use==='function')return;   // a real runtime (or the dev shim) is already here: leave it alone
 try{if(/(^|\.)(claude\.ai|claudeusercontent\.com)$/.test(location.hostname))return}catch(e){}   // claude.ai injects its own, maybe late
 
-const VER='0.27.0',CDN='https://cdn.jsdelivr.net/npm/@trystero-p2p/',APP='wireburn-p2p-v1',LOBBY='@lobby',RPRE='r/';
+let Q=null;try{Q=new URLSearchParams(location.search)}catch(e){}
+// test lobbies: real players never share an app id with test pages (a dev page's window.__p2pApp, or ?app=test... on any page)
+const TEST_RE=/^[a-z0-9][a-z0-9-]{0,23}$/,qApp=Q&&Q.get('app'),wApp=typeof window.__p2pApp==='string'?window.__p2pApp:'';
+const TAPP=qApp&&/^test/.test(qApp)&&TEST_RE.test(qApp)?qApp:TEST_RE.test(wApp)?wApp:'';
+const VER='0.27.0',CDN='https://cdn.jsdelivr.net/npm/@trystero-p2p/',APP=TAPP?'wireburn-p2p-t-'+TAPP:'wireburn-p2p-v1',LOBBY='@lobby',RPRE='r/';
 // Nostr relays (7 operators) that each carried Trystero signaling between two browsers on their own when this was built (Dec 2026).
 // Peers only need one relay in common, and every client uses this same list.
 const NOSTR=['wss://relay.primal.net','wss://relay.snort.social','wss://nostr.azzamo.net','wss://nostr.hifish.org','wss://relay.guggero.org',
   'wss://nostr.sathoarder.com','wss://nostrelay.circum.space'];
 const NETS={nostr:{pkg:'nostr',urls:NOSTR},mqtt:{pkg:'mqtt'},torrent:{pkg:'torrent'},offline:{pkg:'nostr',urls:['wss://127.0.0.1:9']}};
-const MAXB=4096,WIRE=MAXB+1,GAP=30,QGAP=1000,KA=3000,DEAD=9000,RATE=60,BURST=120,USE_T=15000,JOIN_T=8000,LEAVE_T=3000,ROOMS=16,PCAP=64,
-  LOBBY_MAX=64,ROOM_MAX=32,RECV_BUDGET=65536;
+const MAXB=4096,WIRE=MAXB+1,GAP=30,QGAP=1000,KA=3000,DEAD=30000,RATE=60,BURST=120,USE_T=15000,JOIN_T=8000,LEAVE_T=3000,ROOMS=16,PCAP=64,
+  LOBBY_MAX=64,ROOM_MAX=32,RECV_BUDGET=65536,DEPTH=16,EVER=4096;
 const KEY_RE=/^[A-Za-z_][A-Za-z0-9_-]*$/,NAME_RE=/^[a-z0-9][a-z0-9_.-]{0,47}$/;
-let Q=null;try{Q=new URLSearchParams(location.search)}catch(e){}
 const netName=(Q&&Q.get('net'))||'nostr',NET=Object.prototype.hasOwnProperty.call(NETS,netName)?NETS[netName]:null;
 
 const noop=()=>{},sleep=ms=>new Promise(r=>setTimeout(r,ms)),pnow=()=>performance.now();
 const ERR=(code,message)=>{const e=new Error(message||code);e.code=code;return e};
 const deep=o=>{if(o&&typeof o==='object'){Object.freeze(o);for(const k in o)deep(o[k])}return o};
 const enc=new TextEncoder(),over=(s,max)=>s.length>max||(s.length*3>max&&enc.encode(s).length>max);   // UTF-8 bytes > max
+// no object / array inside o deeper than d levels (o itself = level 1). Chromium's JSON.stringify overflows its stack on a deep-frozen
+// value about 1900 levels deep, which would break mp.js's copy of a match state (elect) planted by a hostile host.
+const shallow=(o,d)=>{for(const k in o){const v=o[k];if(v&&typeof v==='object'&&(d<=1||!shallow(v,d-1)))return false}return true};
 
 // counters for tests and debugging (no peer data): messages / bytes of payload sent and received, drops by reason, P2P errors
-const ST=window.__p2p={net:netName,ver:VER,state:'idle',why:'',me:'',tx:0,txB:0,rx:0,rxB:0,drop:{size:0,rate:0,bad:0},errs:{},recvMs:0,log:[],
+const ST=window.__p2p={net:netName,ver:VER,app:APP,state:'idle',why:'',me:'',tx:0,txB:0,rx:0,rxB:0,drop:{size:0,rate:0,bad:0},errs:{},recvMs:0,log:[],
   note(k,room){if(ST.log.length<200)ST.log.push([Math.round(pnow()),k,room])},
-  conn:()=>sig,rooms:()=>[...rooms.values()].map(R=>({name:R.name,peers:R.peers.size-1,linked:R.TR?Object.keys(R.TR.getPeers()).length:0})),
+  conn:()=>sig,rooms:()=>[...rooms.values()].map(R=>({name:R.name,me:R.me,peers:R.peers.size-1,linked:R.TR?Object.keys(R.TR.getPeers()).length:0})),
   // transport bytes from the WebRTC stats of every live peer link, per room
   async wire(){const out={};for(const R of rooms.values()){let s=0,r=0,n=0;const ps=R.TR?R.TR.getPeers():{};for(const id in ps){const c=ps[id]&&ps[id].connection;if(!c)continue;n++;
       try{const st=await c.getStats();st.forEach(x=>{if(x.type==='transport'){s+=x.bytesSent||0;r+=x.bytesReceived||0}})}catch(e){}}out[R.name||'lobby']={links:n,sent:s,recv:r}}return out}};
 
 let T=null,sig=false,pageDead=null,ns=null,timer=0;
-const rooms=new Map(),leaving=new Map();
+const rooms=new Map(),leaving=new Map(),joining=new Map(),ever=new Set();   // ever: room names this page has joined (fresh id on a return)
 
 function relayUp(){if(!T||navigator.onLine===false)return false;try{const so=T.getRelaySockets();for(const k in so){const w=so[k];if(w&&w.readyState===1)return true}}catch(e){}return false}
 function setSig(on){if(on===sig)return;sig=on;for(const R of rooms.values())R.connEv()}
@@ -100,6 +112,7 @@ function makeRoom(name,TR,me){
       let p;try{p=JSON.parse(s)}catch(e){ST.drop.bad++;return}
       if(!p||typeof p!=='object'||Array.isArray(p)){ST.drop.bad++;return}
       for(const k in p)if(!KEY_RE.test(k)||k==='__proto__'||p[k]===null){ST.drop.bad++;return}
+      if(!shallow(p,DEPTH)){ST.drop.bad++;return}
       if(!R.peers.has(id)&&R.peers.size>PCAP){ST.drop.bad++;return}
       R.raw.set(id,s);upsert(id,deep({peer:id,by:null,isMe:false,sameTab:false,kind:'viewer',guest:false,presence:p,updatedAt:Date.now()}))}
     else ST.drop.bad++;
@@ -125,7 +138,8 @@ function makeRoom(name,TR,me){
   R.api={name,
     presence(patch){if(!R.alive||R.dead)return rej();
       if(!patch||typeof patch!=='object'||Array.isArray(patch))return Promise.reject(ERR('invalid_argument','patch must be an object'));
-      const next=Object.assign({},R.my);for(const k in patch){if(!KEY_RE.test(k)||k==='__proto__')return Promise.reject(ERR('invalid_argument','bad key '+k));if(patch[k]===null)delete next[k];else next[k]=patch[k]}
+      const next=Object.assign({},R.my);for(const k in patch){if(!KEY_RE.test(k))return Promise.reject(ERR('invalid_argument','bad key '+k));
+        if(k==='__proto__')continue;if(patch[k]===null)delete next[k];else next[k]=patch[k]}   // (roomshim: '__proto__' never reaches the JSON)
       let s;try{s=JSON.stringify(next)}catch(e){return Promise.reject(ERR('invalid_argument','not JSON'))}
       if(typeof s!=='string')return Promise.reject(ERR('invalid_argument','not JSON'));
       if(over(s,MAXB))return Promise.reject(ERR('invalid_argument','presence over 4 KiB ('+enc.encode(s).length+')'));
@@ -142,11 +156,21 @@ function makeRoom(name,TR,me){
 
 async function selfId(TR,until){const v=await Promise.race([TR.getSelf().then(s=>s&&typeof s.peerId==='string'?s.peerId:null,()=>null),sleep(Math.max(0,until-Date.now())).then(()=>null)]);return v}
 
+/* A room this page was in before gets a fresh peer id. Trystero on the players who stayed keeps its handshake state for the id that
+   left (an offer that expires ~57 s later); while it lasts, the lower-id side skips the returning id's announcements, so with the old
+   id the returning player would see an empty room (and host it) for up to a minute. clearUserIdentity moves Trystero's identity
+   epoch on, synchronously, so the next joinRoom makes a new id; rooms already open keep theirs. (With identity:'none' nothing is
+   stored; Trystero also clears the app's key in its IndexedDB, which may create that empty database.) */
+function freshId(name){
+  if(!ever.has(name)&&ever.size<EVER){ever.add(name);return}
+  try{const p=T.clearUserIdentity(APP);if(p&&p.catch)p.catch(noop)}catch(e){}}
+
 async function joinNamed(name){
   const lv=leaving.get(name);if(lv)await lv;                         // the same room left a moment ago: let it finish first
   if(pageDead)throw ERR(pageDead,'room ended');
   if(rooms.has(name))return rooms.get(name).api;
   if(rooms.size>ROOMS)throw ERR('limit_reached',ROOMS+' rooms');
+  if(typeof T.clearUserIdentity==='function')freshId(name);
   let TR;try{TR=trRoom(RPRE+name,ROOM_MAX)}catch(e){throw ERR('upstream_error',String(e&&e.message||e).slice(0,120))}
   const me=await selfId(TR,Date.now()+JOIN_T);
   if(!me){try{TR.leave()}catch(e){}throw ERR('upstream_error','no identity')}
@@ -172,7 +196,9 @@ async function openLobby(){
       if(pageDead)return Promise.reject(ERR(pageDead,'room ended'));
       if(typeof name!=='string'||!NAME_RE.test(name))return Promise.reject(ERR('invalid_argument','room name'));
       if(rooms.has(name)&&!leaving.has(name))return Promise.resolve(rooms.get(name).api);
-      return joinNamed(name)}});
+      const jp=joining.get(name);if(jp)return jp;                    // a join of this name is on its way: the same answer for both
+      const p=joinNamed(name);joining.set(name,p);const done=()=>{if(joining.get(name)===p)joining.delete(name)};p.then(done,done);return p},
+    sendToClaudeSession:()=>Promise.reject(ERR('claude_unavailable')),canSendToClaudeSession:()=>Promise.resolve('no_session')});
   delete ns.leave;Object.freeze(ns);
   timer=setInterval(()=>{setSig(relayUp());const t=pnow();for(const R of rooms.values())R.tick(t)},1000);
   addEventListener('online',()=>setSig(relayUp()));addEventListener('offline',()=>setSig(false));
@@ -181,6 +207,7 @@ async function openLobby(){
 
 const memo=new Map();
 const use=n=>{n=String(n);if(!memo.has(n))memo.set(n,n==='room'?openLobby().catch(()=>{ST.state='none';ST.why='error';return null}):Promise.resolve(null));return memo.get(n)};
-window.claude={use};
-if(NET)use('room');   // start connecting now, while the game loads (mp.js asks for it once its menu is built)
+// lazy: mp.js calls use('room') only when the player first opens the Multiplayer panel, so solo players never join the lobby (nobody
+// links to them or sees their IP). Without mp.js's support for that flag, use('room') simply runs on its first call as before.
+window.claude={use,lazy:true};
 })();

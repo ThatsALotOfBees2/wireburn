@@ -33,20 +33,28 @@ There is no game server. The players' browsers connect straight to each other (W
 short connection handshake along; everything in the game then goes directly between browsers. Nobody needs an account, an e-mail
 or a key, and nothing is installed.
 
-- Everyone who opens this page shares one lobby: the server list shows who is online and the public rooms. A private room is not
+- Everyone who opens the Multiplayer tab shares one lobby: the server list shows who is online and the public rooms. A private room is not
   listed; friends join it with its code.
 - If no relay can be reached (offline, or a network that blocks them), the Multiplayer tab says it isn't available and solo still
   works. **Retry** reloads the page.
+
+Privacy: **opening the Multiplayer tab joins the lobby.** From then until you close the tab, your browser connects straight to
+every other browser in the lobby (up to 64), and those players can see your IP address, as in any peer-to-peer game; so can the
+public relays. If you only play solo and never open the Multiplayer tab, the page connects to no one. The game keeps your callsign,
+settings and progress in this browser's local storage; after you leave a room and join it again, the networking library also
+creates an empty IndexedDB database (`trystero_identity_v1`).
 
 Limits:
 
 - There is no relay (TURN) server for the game data. Two players behind strict networks (some school, office or mobile networks,
   symmetric NAT) may not be able to connect to each other; try another network.
-- Every player connects to every other player: in the lobby (up to 64 players online at once) and in a room. A 4-player match
-  uses about 15 to 30 KB/s upload per player (the room's host sends the most).
-- The players you connect with can see your IP address, as in any peer-to-peer game. The public relays see it too.
-- There is no referee: each browser checks the hits it receives against limits, but a modified client can still cheat.
-- A player who closes the tab leaves at once; one whose connection drops disappears after about 9 seconds.
+- Every player connects to every other player: in the lobby and in a room. A 4-player match uses about 15 to 30 KB/s upload per
+  player (the room's host sends the most).
+- The lobby holds 64 players. When it is full, a newcomer's server list stays empty (solo still works); try again later.
+- There is no referee: each browser checks the hits it receives against limits, but a modified client can still cheat, take over
+  as a room's host, or fill the lobby.
+- A player who closes the tab leaves at once; one whose connection drops disappears within about 10 seconds; one whose tab stops
+  responding (frozen, or a debugger) is kept for 30 seconds in case it comes back.
 
 ## Credits
 

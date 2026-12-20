@@ -341,7 +341,7 @@ function buildMenu(){
 }
 let curPanel='solo';
 function showPanel(id,focus){curPanel=id;for(const k in UI.panels){const on=k===id;UI.panels[k].classList.toggle('on',on)}for(const k in UI.nav)UI.nav[k].classList.toggle('on',k===id);
-  if(id==='mp')renderMP();if(id==='prof')renderProf();if(id==='solo'){try{G.renderProfile()}catch(e){}}
+  if(id==='mp'){if(M.lazy===1){M.lazy=2;connectLobby()}renderMP()}if(id==='prof')renderProf();if(id==='solo'){try{G.renderProfile()}catch(e){}}
   if(focus){const P=UI.panels[id];const f=id==='mp'&&!M.room&&slRowEl(M.slSel)||P&&P.querySelector('button:not([disabled]),input:not([disabled])');if(f)setTimeout(()=>{f.focus({preventScroll:true});slReveal(f)},0)}}
 let lastHov=0;
 function menuSound(k){const t=performance.now();if(k==='hov'){if(t-lastHov<60)return;lastHov=t;msfx('marker',.22,1.7)}else if(k==='sel')msfx('sw',.45,1.15);else if(k==='back')msfx('sw',.35,.8);else if(k==='err')msfx('glitch',.35,1.2)}
@@ -1296,7 +1296,9 @@ MP.init=function(g){G=g;
   buildMenu();buildMPUI();
   G.HK.frame.unshift(MP.pre);G.HK.frame.push(MP.post);G.HK.reset.push(onReset);
   addEventListener('pagehide',()=>{try{M.room&&M.room.leave()}catch(e){}});
-  setTimeout(connectLobby,0);
+  // a lazy transport (the GitHub peer-to-peer build: every lobby member links straight to every other) is joined only when the
+  // Multiplayer panel is first opened, so players who only play solo never connect to anyone; claude.ai's room connects at once
+  if(window.claude&&window.claude.lazy===true)M.lazy=1;else setTimeout(connectLobby,0);
   return MP};
 
 /* dev / test helpers (used by the multi-tab harness) */
