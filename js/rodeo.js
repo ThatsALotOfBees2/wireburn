@@ -168,7 +168,10 @@ function ropeInit(pmW){const P=ROPE.P,Q=ROPE.Q;for(let c=0;c<NC;c++){let L=0;for
 const PANELS=[];let SEEN=0;   // {R, m, key, set, src}  src: enemy object | null (own frame) | remote frame record
 const HOLD=new THREE.Group();HOLD.name='rodeo-hold';
 let DOOR=null,DOORP=null;   // hatch mesh + its hinge pivot (re-parented onto the victim's torso during a takedown)
-function placeKey(R){return R.type==='mech'&&WB.actors&&WB.actors.typeBuilders&&WB.actors.typeBuilders.mech?'hw13':'stock'}
+function placeKey(R){if(R.rdKey&&TYPE[R.rdKey])return R.rdKey;return R.type==='mech'&&WB.actors&&WB.actors.typeBuilders&&WB.actors.typeBuilders.mech?'hw13':'stock'}
+// frame types (js/frames.js): one more spine-panel placement (centre c, outward normal n in bind-pose model space), same math as init
+RD.addPlace=function(key,c,n){PLACE[key]={c:c.slice(),n:n.slice()};const N=new V3().fromArray(n).normalize(),x=new V3(1,0,0),y=new V3().crossVectors(N,x).normalize();
+  const q=new Q4().setFromRotationMatrix(new M4().makeBasis(x,y,N)),pos=new V3().fromArray(c).sub(TORSO0);TYPE[key]={pos,quat:q,pm:new M4().compose(pos,q,ONE)};return TYPE[key]};
 function attach(R,src,set){const key=placeKey(R),T=TYPE[key],m=new THREE.Mesh(set.full,MATS.live);m.position.copy(T.pos);m.quaternion.copy(T.quat);
   m.castShadow=false;m.receiveShadow=true;m.name='rodeo-panel';R.b.torso.add(m);R.rdPanel=m;const o={R,m,key,set,src,seen:SEEN};m.userData.o=o;PANELS.push(o);return m}
 const _pm=new M4();

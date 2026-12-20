@@ -1063,4 +1063,14 @@ FX.stats=()=>({particles:np,visible:FX.nVis,debris:nb,decals:dLive,trails:Array.
   projectiles:handles.reduce((a,h)=>a+(h.on?1:0),0),lights:lights.map(l=>+l.intensity.toFixed(2)),loadMs:FX.loadMs,atlasMs:FX.atlasMs,atlasReady:atlasDone,
   // fx draw calls this frame: main pass + sun shadow pass for shadow-casting meshes
   calls:ready?[pMesh,rMesh,dMesh,bMesh,rocketE,rocketP,hookMesh].reduce((n,m)=>n+(m.visible?(m.castShadow?2:1):0),0):0});
+/* destruction lane additions (js/destruct.js, dev/DESIGN-arsenal.md 11.5): new functions only */
+// the debris material (instanced, instanceColor, iHeat glow): destruction's debris and wreck pools share it, so they add no shader program
+FX.debrisMat=()=>bMesh?bMesh.material:null;
+// drop the bullet holes / scorch marks inside a box (a prop that just broke: its decals would float in the air)
+FX.clearDecalsIn=function(x0,y0,z0,x1,y1,z1){if(!ready)return 0;let n=0;const a=daP.array;
+  for(let i=0;i<DN;i++){if(!dOn[i])continue;const x=a[i*3],y=a[i*3+1],z=a[i*3+2];if(x>x0&&x<x1&&y>y0&&y<y1&&z>z0&&z<z1){dOn[i]=0;n++}}return n};
+// a short burst of hot sparks + a little dust at a point (prop breaks, glass, metal hits); n scales the spark count
+FX.breakBurst=function(p,n,metal){if(!ready||!p)return;const x=p.x,y=p.y,z=p.z,k=n||1;
+  if(metal){glow(x,y,z,.8*k,3.2,2.2,1.1,.06,true);sparks(x,y,z,cnt(10*k),0,.7,0,1,3,9*k,2.4,1.2,.4,.45,.06,14,F_BOUNCE)}
+  for(let i=0,m=cnt(3*k);i<m;i++){const o=dust(x,y,z,R(-1,1),R(.2,1.2),R(-1,1),R(.8,1.4),.25*k,R(.9,1.5)*k,.55);D[o+DRAG]=2}};
 })();

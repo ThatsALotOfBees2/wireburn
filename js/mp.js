@@ -39,10 +39,14 @@ const QUIET=2500,STALL=3000,HOST_SILENT=4000,KEEP_SLOT=30000,EV_STALE=1500,EV_LO
 // and frame-loss events stay in the presence list this long (they survive a host hand-over or a connection blip)
 const LONGEV={k:1,fd:1},PRES_MAX=1500,HIT_MS=100;   // presence budget (bytes, well under the 4 KiB cap); hitscan hits are summed per target over HIT_MS
 // max damage per hit event by weapon (frames: x1.6 for the blade). 'x' (takedown) is only a kill-feed credit, never a hit event.
-const CAP={g:45,b:150,c:35,r:125,s:320,d:520,p:240};
-const RANGE={g:340,c:340,r:340,b:30,p:30,s:60,d:60};                   // max attacker-victim distance per weapon (m)
-const WNAME={g:'Ember-12',b:'Heat blade',c:'Cannons',r:'Rockets',s:'Ground slam',d:'Frame drop',p:'Parry',x:'Takedown'};
-const DSRC={gun:'g',blade:'b',cannon:'c',rocket:'r',slam:'s',drop:'d',parry:'p'};
+const CAP={g:45,b:150,c:35,r:125,s:320,d:520,p:240,m:160,q:140,a:150,n:220,u:500};
+// arsenal update (DESIGN-arsenal 13.2): caps vs a frame for the new codes (g / c / b keep the rules in capOf)
+const CAPF={m:320,q:280,a:700,n:450,u:900};
+const RANGE={g:340,c:340,r:340,b:30,p:30,s:60,d:60,m:340,q:120,a:340,n:340,u:340};                   // max attacker-victim distance per weapon (m)
+const WNAME={g:'Ember-12',b:'Heat blade',c:'Cannons',r:'Rockets',s:'Ground slam',d:'Frame drop',p:'Parry',x:'Takedown',m:'Marksman',q:'Shotgun',a:'Anti-frame',n:'Frame weapon',u:'Frame ability'};
+const DSRC={gun:'g',blade:'b',cannon:'c',rocket:'r',slam:'s',drop:'d',parry:'p',marksman:'m',shotgun:'q',antiframe:'a',frameweap:'n',frameab:'u'};
+// direct-fire hit codes a held sword block can stop (WB.loadout.blockShot: front cone, guard drain, perfect parry)
+const BLOCKW={g:1,m:1,q:1,c:1,n:1};
 const NAME_RE=/[^A-Za-z0-9 _-]/g,ID_RE=/^[A-Za-z0-9_-]{1,40}$/,TYPE_RE=/^[a-z][a-z0-9_]{0,15}$/;
 const FL={GROUND:1,SLIDE:2,WALL:4,GRAP:16,SLAM:32,DASH:64,VAULT:128,PARRY:256,GUN:512,RELOAD:1024,LUNGE:2048,JET:4096};
 const cleanName=s=>{s=String(s==null?'':s).slice(0,200).replace(NAME_RE,'').trim().slice(0,16);return s||'PILOT'};
@@ -319,9 +323,10 @@ function buildMenu(){
   const L=el('div');L.id='mmL';mm.appendChild(L);
   const logo=el('div','mmLogo');const h1=el('h1');h1.append('WIRE');const sp=el('span','', 'BURN');h1.appendChild(sp);logo.appendChild(h1);logo.appendChild(el('p','mmTag','Blade first · gun second · no speed cap'));L.appendChild(logo);
   const nav=el('nav');nav.id='mmNav';nav.setAttribute('aria-label','Main menu');L.appendChild(nav);
-  const items=[['solo','01','Solo','Waves · score attack'],['mp','02','Multiplayer','FFA · 1v1 · 3v3 · 5v5'],['set','03','Settings','Controls · look · graphics'],['prof','04','Profile','Level · stats']];
+  const items=[['solo','01','Solo','Waves · score attack'],['mp','02','Multiplayer','FFA · 1v1 · 3v3 · 5v5'],['arm','03','Armory','Guns · mods · frame'],['set','04','Settings','Controls · look · graphics'],['prof','05','Profile','Level · stats']].filter(i=>i[0]!=='arm'||WB.armory);
   UI.nav={};for(const[id,n,t,s]of items){const b=el('button','mmI');b.dataset.p=id;b.appendChild(el('i','',n));b.appendChild(el('b','',t));b.appendChild(el('small','',s));nav.appendChild(b);UI.nav[id]=b;
-    b.onclick=()=>{menuSound('sel');if(id==='set'){G.openSettings('menu');return}showPanel(id,true)};b.onmouseenter=()=>menuSound('hov');b.onfocus=()=>menuSound('hov')}
+    if(id==='arm')b.dataset.wb='armory';
+    b.onclick=()=>{menuSound('sel');if(id==='set'){G.openSettings('menu');return}if(id==='arm'){try{WB.armory.open('P')}catch(e){}return}showPanel(id,true)};b.onmouseenter=()=>menuSound('hov');b.onfocus=()=>menuSound('hov')}
   const foot=el('div');foot.id='mmFoot';const ks=el('div','mmKeys');for(const[k,t]of[['↑↓','Navigate'],['Enter','Select'],['Esc','Back']]){const s=el('span');s.appendChild(el('kbd','',k));s.append(t);ks.appendChild(s)}
   foot.appendChild(ks);if(mnote){mnote.classList.add('note');foot.appendChild(mnote)}L.appendChild(foot);
   const Rr=el('div');Rr.id='mmR';mm.appendChild(Rr);
@@ -838,7 +843,7 @@ function newPeer(id){const mk=()=>({t:0,p:new THREE.Vector3(),v:new THREE.Vector
     hasFrame:false,alive:false,inFrame:false,seq:0,evq:[],firstEv:true,sc:null,sd:1,swT:9,swPend:false,gc:null,gcPend:0,gcT:0,hp:100,
     pos:new THREE.Vector3(),vel:new THREE.Vector3(),yaw:0,pitch:0,f:0,wn:0,grap:null,grapV:new THREE.Vector3(),snap:true,team:-1,color:'#ffffff',colorK:'',
     R:null,ent:null,proxy:null,fr:null,deadT:-1,rate:{},flash:0,lastPosSeen:new THREE.Vector3(),stepPh:0,cannonT:0,frameDrop:false,kills:0,deaths:0}}
-function dropPeer(rp){if(rp.R){G.ACT.pilotRemove(rp.R);rp.R=null}if(rp.cab){if(rp.cab.parent)rp.cab.parent.remove(rp.cab);rp.cab.material.dispose();rp.cab=null}removeEnt(rp);if(rp.fr){if(rp.fr.R)G.ACT.remoteFrameRemove(rp.fr.R);removeFrameEnt(rp);rp.fr=null}}
+function dropPeer(rp){if(rp.R){unGun(rp);G.ACT.pilotRemove(rp.R);rp.R=null}if(rp.cab){if(rp.cab.parent)rp.cab.parent.remove(rp.cab);rp.cab.material.dispose();rp.cab=null}removeEnt(rp);if(rp.fr){if(rp.fr.R)G.ACT.remoteFrameRemove(rp.fr.R);removeFrameEnt(rp);rp.fr=null}}
 
 /* host election. M.order = pilots heard in the last 8 s (me included), oldest published join time first.
    The host is the oldest pilot that PUBLISHES a valid match state; only when nobody does (fresh room, or the host left) the oldest
@@ -913,9 +918,28 @@ function colorOf(id){const mode=MODES[M.mode],r=rosterMap().get(id);if(!r)return
 
 /* ------------------------------------------------------------------------------------------------ remote avatars + entities */
 const UP1=new THREE.Vector3(0,1,0),_a=new THREE.Vector3(),_b=new THREE.Vector3(),_c=new THREE.Vector3(),PCYL=THREEok?new THREE.CylinderGeometry(.42,.42,1.8,10):null,PMAT=THREEok?new THREE.MeshBasicMaterial({visible:false}):null;
+/* remote pilot weapon (arsenal update): presence x.lo[0] = WB.weapons index. Sword: the baked heat blade (as before). Ember-12: the
+   baked left-hand sidearm (as before, blade hidden). Any other gun: WB.arsenal.worldModel in the right fist (shared geometry +
+   material, <= 272 tris), the baked blade collapsed by scaling its bone, the right arm carries it and points it along the look. */
+const LOCODE=/^[0-9a-z]{6}$/;
+function loDef(rp){const W=WB.weapons,lo=rp.x&&rp.x.lo;if(!W||!Array.isArray(lo))return null;const i=lo[0];if(!Number.isInteger(i)||i<0||i>=W.list.length)return null;
+  const d=W.list[i];if(!d)return null;const code=typeof lo[1]==='string'&&LOCODE.test(lo[1])?lo[1]:'000000';return{d,code}}
+function unGun(rp){if(rp.gunM){if(rp.gunM.parent)rp.gunM.parent.remove(rp.gunM);rp.gunM=null}if(rp.gunR&&rp.gunR.b&&rp.gunR.b.blade)rp.gunR.b.blade.scale.setScalar(1);rp.gunR=null;rp.gunK='';rp.gunSt=null}
+function remoteGun(rp){const R=rp.R;if(!R||!R.b)return;const L=loDef(rp),k=L?L.d.id+'|'+L.code:'';
+  if(rp.gunR!==R||rp.gunK!==k){unGun(rp);rp.gunR=R;rp.gunK=k;let st=null;try{st=L&&WB.weapons.resolve(L.d.id,WB.weapons.attFrom(L.d.id,L.code))}catch(e){}rp.gunSt=st;
+    const gun=!!(L&&L.d.cls!=='sword');if(R.b.blade)R.b.blade.scale.setScalar(gun?1e-4:1);
+    if(gun&&L.d.id!=='ember12'&&WB.arsenal&&WB.arsenal.worldModel&&R.b.hand_r){let m=null;try{m=WB.arsenal.worldModel(L.d.id,st?st.att:{})}catch(e){}
+      if(m){m.position.set(.005,-.065,0);R.b.hand_r.add(m);rp.gunM=m}   /* world models are built muzzle-forward (-Z), like the blade */}}}
+// right arm carry / aim for a held gun (after ACT.update posed the bones): forearm forward, hand turned so the gun lies along the look
+const _gq=new THREE.Quaternion(),_gq2=new THREE.Quaternion(),_gm=new THREE.Matrix4(),_gz=new THREE.Vector3();
+function gunArm(rp,dt){const R=rp.R;if(!R||!rp.gunM||rp.gunR!==R||!R.st.vis||rp.s!==1||rp.inFrame||R.st.ride)return;const b=R.b,aw=rp.f&(FL.GUN|FL.RELOAD)?1:0;
+  rp.gunA=(rp.gunA||0)+(aw-(rp.gunA||0))*Math.min(1,dt*(aw?16:5));const w=.55+.45*rp.gunA;
+  b.uarm_r.rotation.x=lerp(b.uarm_r.rotation.x,.25+.25*rp.gunA,w);b.uarm_r.rotation.z=lerp(b.uarm_r.rotation.z,.12,w);b.farm_r.rotation.x=lerp(b.farm_r.rotation.x,1.05+.25*rp.gunA,w);
+  R.g.updateMatrixWorld(true);const cp=Math.cos(rp.pitch);_gz.set(-Math.sin(rp.yaw)*cp,Math.sin(rp.pitch),-Math.cos(rp.yaw)*cp);   // look dir; lookAt(0,look) puts the hand's -Z (gun) on it
+  _gm.lookAt(_c.set(0,0,0),_gz,UP1);_gq.setFromRotationMatrix(_gm);b.hand_r.parent.getWorldQuaternion(_gq2);_gq2.invert().multiply(_gq);b.hand_r.quaternion.slerp(_gq2,w);b.hand_r.updateMatrixWorld(true)}
 function ensureAvatar(rp){const mode=MODES[M.mode],r=rosterMap().get(rp.id),team=r?r.t:-1,col=colorOf(rp.id),type=mode.teams&&team>=0&&team<2?(team?'pilot_a':'pilot_c'):'pilot',key=type+col;
   rp.team=team;rp.color=col;
-  if(rp.R&&rp.colorK!==key){G.ACT.pilotRemove(rp.R);rp.R=null}
+  if(rp.R&&rp.colorK!==key){unGun(rp);G.ACT.pilotRemove(rp.R);rp.R=null}
   if(!rp.R){rp.R=G.ACT.pilotMake(type,col);G.scene.add(rp.R.g);rp.colorK=key;rp.R.st.snap=true}
 }
 function ensureEnt(rp){if(rp.ent)return;const e={mp:true,type:'pilot',peer:rp.id,pos:new THREE.Vector3(),vel:new THREE.Vector3(),hp:100,rad:.9,r:.4,h:1.8,dead:false,flash:0,stun:0,center(){return this.pos.clone().add(UP1)}};
@@ -923,7 +947,8 @@ function ensureEnt(rp){if(rp.ent)return;const e={mp:true,type:'pilot',peer:rp.id
 function syncEnt(rp,want){const en=G.enemies,em=G.eMeshes;if(!en||!em)return;const e=rp.ent;if(!e)return;const iE=en.indexOf(e),iM=em.indexOf(e.mesh);
   if(want){if(iE<0)en.push(e);if(iM<0)em.push(e.mesh)}else{if(iE>=0)en.splice(iE,1);if(iM>=0)em.splice(iM,1)}}
 function removeEnt(rp){if(rp.ent)syncEnt(rp,false)}
-function ensureFrameEnt(rp){const fr=rp.fr;if(fr.ent)return;const px=G.ACT.hitProxy('mech');const e={mp:true,type:'mech',peer:rp.id,isFrame:true,pos:new THREE.Vector3(),vel:new THREE.Vector3(),hp:2500,rad:2.6,r:1.6,h:6,dead:false,flash:0,stun:0,center(){return this.pos.clone().add(_c.set(0,3.5,0))},px};
+function frameHP(rp){try{const F=WB.frames,lo=rp.x&&rp.x.lo;const t=F&&F.byId&&Array.isArray(lo)?F.byId[F.fromCode(lo[2])]:null;return t&&t.hp>0?t.hp:2500}catch(e){return 2500}}
+function ensureFrameEnt(rp){const fr=rp.fr;if(fr.ent)return;const px=G.ACT.hitProxy('mech');const e={mp:true,type:'mech',peer:rp.id,isFrame:true,pos:new THREE.Vector3(),vel:new THREE.Vector3(),hp:frameHP(rp),rad:2.6,r:1.6,h:6,dead:false,flash:0,stun:0,center(){return this.pos.clone().add(_c.set(0,3.5,0))},px};
   for(const m of px.hit)m.userData.e=e;fr.ent=e}
 function syncFrameEnt(rp,want){const fr=rp.fr;if(!fr||!fr.ent)return;const en=G.enemies,em=G.eMeshes,e=fr.ent,i=en.indexOf(e);
   if(want){if(i<0){en.push(e);for(const m of e.px.hit)em.push(m)}}else if(i>=0){en.splice(i,1);for(const m of e.px.hit){const j=em.indexOf(m);if(j>=0)em.splice(j,1)}}}
@@ -949,7 +974,7 @@ function updRemote(rp,dt,t){const active=MP.live||G.state==='spec'||G.state==='m
   // death state
   if(rp.s===2){if(rp.deadT<0)rp.deadT=0;rp.deadT+=dt}else rp.deadT=-1;
   const inF=rp.inFrame;
-  st.vis=!inF;st.pos.copy(rp.pos);st.vel.copy(rp.vel);st.yaw=rp.yaw;st.pitch=rp.pitch;st.f=rp.f;st.wn=rp.wn;st.grap=rp.grap?rp.grapV.copy(rp.grap):null;st.dead=rp.deadT;
+  remoteGun(rp);st.vis=!inF;st.pos.copy(rp.pos);st.vel.copy(rp.vel);st.yaw=rp.yaw;st.pitch=rp.pitch;st.f=rp.gunM?rp.f&~(FL.GUN|FL.RELOAD):rp.f;st.wn=rp.wn;st.grap=rp.grap?rp.grapV.copy(rp.grap):null;st.dead=rp.deadT;
   rp.swT+=dt;st.sw=Math.min(1,rp.swT*5);st.sd=rp.sd;if(rp.swPend){rp.swPend=false;if(rp.sd!==0)sfx3('swish',rp.pos,.5,1.3,40)}
   if(rp.ent){rp.flash=Math.max(0,rp.flash-dt)}st.flash=rp.flash;
   // rodeo ride (another lane): x.ride=[ownerId,k] -> on that frame's back socket
@@ -961,6 +986,7 @@ function updRemote(rp,dt,t){const active=MP.live||G.state==='spec'||G.state==='m
   if(rp.gcPend>0){rp.gcT-=dt;if(rp.gcT<=0){rp.gcPend--;rp.gcT=.06;remoteShot(rp,false)}}
   // frame
   if(rp.hasFrame){if(!rp.fr)rp.fr={R:null,ent:null,col:'',was:null,firing:0,jetT:0};const fr=rp.fr;if(!fr.R){fr.R=G.ACT.remoteFrameMake();G.scene.add(fr.R.g)}
+    if(WB.frames&&WB.frames.remote)try{WB.frames.remote(fr.R,rp.x&&Array.isArray(rp.x.lo)?rp.x.lo[2]|0:0)}catch(e){}
     const F=fr.R.F;sample(rp.fbuf,rt,F.pos,F.vel,null);F.own.pos.copy(rp.inFrame?F.pos:rp.pos);if(rp.inFrame)F.own.pos.y-=999;
     const fs=latestF(rp);if(fs){F.yaw=sampleYaw(rp,rt,F.yaw);F.dropping=!!(fs.f&1);F.piloted=!!(fs.f&2);F.gy=fs.gy;fr.hp=fs.hp;fr.firing=fs.f&4;fr.jet=fs.f&8}
     if(fr.was===true&&!F.dropping){G.boom(_a.copy(F.pos).add(UP1),10,0xffb070);sfx3('big',F.pos,1,.7,260)}fr.was=F.dropping;
@@ -987,11 +1013,16 @@ function cable(rp){const R=rp.R,on=!!(R&&R.st.vis&&rp.grap&&rp.s===1&&!rp.inFram
   rp.cab.position.copy(_a);rp.cab.quaternion.setFromUnitVectors(UP1,_b.multiplyScalar(1/L));rp.cab.scale.set(1,L,1);rp.cab.visible=true}
 function remoteShot(rp,cannon){const R=rp.R;let o=_a;
   if(cannon&&rp.fr&&rp.fr.R){const fR=rp.fr.R,s=(rp.cs=(rp.cs||1)*-1);const gb=fR.b[s<0?'gun_l':'gun_r'];if(gb){fR.g.updateMatrixWorld(true);o.set(0,0,-1.6).applyMatrix4(gb.matrixWorld)}else o.copy(rp.fr.R.F.pos).add(_c.set(0,4.4,0))}
+  else if(R&&rp.gunM&&rp.gunR===R){R.g.updateMatrixWorld(true);rp.gunM.userData.muzzle.getWorldPosition(o)}
   else if(R&&R.b.hand_l){R.g.updateMatrixWorld(true);o.set(-.352,1.0,-.18).applyMatrix4(R.g.matrixWorld);R.b.hand_l.getWorldPosition(o)}else o.copy(rp.pos).add(UP1);
   const cp=Math.cos(rp.pitch);_b.set(-Math.sin(rp.yaw)*cp,Math.sin(rp.pitch),-Math.cos(rp.yaw)*cp);
   const eye=_c.copy(cannon&&rp.fr&&rp.fr.R?rp.fr.R.F.pos:rp.pos);eye.y+=cannon?5.4:1.6;const h=G.rayHit(eye,_b,300);const end=h?h.point:eye.clone().addScaledVector(_b,300);
-  try{G.FX.tracer(o.clone(),end,cannon?0xffb060:0xffd9a0);if(h&&G.FX.impact)G.FX.impact(h.point,h.n||UP1,_b,cannon)}catch(e){}
-  sfx3('laser',o,cannon?.3:.4,cannon?.75:1,cannon?140:110)}
+  const gs=!cannon&&rp.gunSt;
+  if(gs&&gs.proj){const pj=gs.proj;try{if(G.state==='play'||G.state==='spec')G.fire('v',o.clone(),_b.clone(),cl(+pj.speed||60,10,200),0,cl(+pj.r||3,.5,8),pj.color||0xffa040,cl(+pj.size||.3,.1,.8))}catch(e){}}
+  else try{const n=gs&&gs.pellets>1?3:1;for(let i=0;i<n;i++){const e2=i?end.clone().add(_c.set(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(end.distanceTo(o)*.06)):end;
+      G.FX.tracer(o.clone(),e2,cannon?0xffb060:gs&&gs.tracer!=null?gs.tracer:0xffd9a0)}if(h&&G.FX.impact)G.FX.impact(h.point,h.n||UP1,_b,cannon)}catch(e){}
+  let sn=null;if(gs&&WB.weapons&&WB.weapons.sound)try{sn=WB.weapons.sound(gs,'shot')}catch(e){}
+  if(sn&&sn[0])sfx3(sn[0],o,cl(+sn[1]||.4,0,1)*.9,+sn[2]||1,gs.quiet?50:110);else sfx3('laser',o,cannon?.3:.4,cannon?.75:1,cannon?140:110)}
 
 /* ------------------------------------------------------------------------------------------------ events */
 const RATE={h:25,rk:15,sl:4,k:4,fd:3,pa:6},KNOWN={h:1,k:1,pa:1,fd:1,rk:1,sl:1},PERISH={h:1,pa:1,rk:1,sl:1};   // PERISH: moments that are dropped when stale
@@ -1003,7 +1034,7 @@ function processEvents(){const t=now();for(const rp of M.peers.values()){if(!rp.
 const v3of=a=>isV3(a)?new THREE.Vector3(cl(a[0],-400,400),cl(a[1],-50,400),cl(a[2],-400,400)):null;
 // per-event damage ceiling (same on both ends): hits are summed per target per presence write, so the rapid hitscan weapons may
 // carry two rounds in one event (cannons fire every 65 ms, writes go out every 50-67 ms)
-const capOf=(w,frame)=>CAP[w]*(frame&&w==='b'?1.6:1)*(w==='c'||w==='g'?2:1);
+const capOf=(w,frame)=>frame&&CAPF[w]?CAPF[w]:CAP[w]*(frame&&w==='b'?1.6:1)*(w==='c'||w==='g'?2:1);
 function handleEv(rp,k,d){const ms=M.ms,ep=ms&&ms.ep;
   if(k==='h'){if(d.to!==M.myId||!MP.live||M.dead||G.state!=='play'||!ms||ms.ph!=='live')return;if(!isEnemyId(rp.id))return;
     const w=typeof d.w==='string'&&CAP[d.w]!=null?d.w:null;if(!w||!fin(d.d)||d.d<=0)return;let dmg=Math.min(d.d,capOf(w,!!d.f));
@@ -1013,6 +1044,7 @@ function handleEv(rp,k,d){const ms=M.ms,ep=ms&&ms.ep;
     if(d.f){const F=G.frame;if(!F)return;M.frameCredit={id:rp.id,w,t:now()};if(G.inMech){G.hurt(dmg,ap.clone().add(UP1))}else{F.hp-=dmg;if(F.hp<=0){G.wreckFrame();frameLost()}}return}
     if(G.inMech)return;
     if(w==='b'&&G.P.parryT>0){const perfect=G.parried();evPush('pa',{to:rp.id,pf:perfect?1:0});sendSoon();return}
+    if(BLOCKW[w]&&G.P.parryT>0&&WB.loadout&&WB.loadout.blockShot){let bk=0;try{bk=WB.loadout.blockShot(ap.clone().add(UP1),dmg)}catch(e){}if(bk){msfx('clang',bk===2?.8:.5,bk===2?.8:1.35);return}}
     M.credit={id:rp.id,w,t:now()};if(w==='b'&&isV3(d.kb)){const kb=v3of(d.kb);if(kb.length()<14)G.P.vel.add(kb)}
     G.hurt(dmg,ap.clone().add(UP1));return}
   if(k==='k'){const by=typeof d.by==='string'?d.by:'',w=typeof d.w==='string'&&WNAME[d.w]?d.w:'';
@@ -1064,7 +1096,7 @@ MP.holdTick=function(dt){const P=G.P,cam=G.camera;
 function respawn(){const P=G.P,sp=pickSpawn();P.pos.copy(sp.p);P.vel.set(0,0,0);P.hp=G.MAXHP();P.hurtT=9;P.slide=false;P.wall=null;P.grap=null;P.slam=false;P.lunge=null;P.vault=null;P.dashN=G.MAXD();P.ammo=G.MAXA();P.reload=0;
   P.parryT=0;P.landOff=0;P.stepOff=0;P.ground=true;P.wasGround=true;P.jumps=1;P.slamStore=0;P.slamBounce=0;G.yaw=sp.yaw;G.pitch=0;G.roll=0;G.eyeY=1.6;
   G.camera.position.set(P.pos.x,P.pos.y+1.6,P.pos.z);G.camPrev.copy(G.camera.position);G.camCur.copy(G.camera.position);G.setVM(true);
-  M.dead=false;MP.hold=M.frozen;M.deadT=0;M.killer=null;centerMsg('',null,0);msfx('up',.5,1.1);sendSoon()}
+  M.dead=false;MP.hold=M.frozen;M.deadT=0;M.killer=null;centerMsg('',null,0);msfx('up',.5,1.1);try{WB.loadout&&WB.loadout.respawn&&WB.loadout.respawn()}catch(e){}sendSoon()}
 
 /* spawns: open street-level points (deterministic scan of the map); team modes use opposite sides; pick the one farthest from hostiles */
 let SPW=null;
@@ -1167,8 +1199,14 @@ function linkTxt(rp){if(!rp||!rp.lastRecv)return'—';const age=now()-rp.lastRec
 function drawSB(){if(!UI.sb||!M.ms)return;const mode=MODES[M.mode];UI.sb.textContent='';const h=el('h3','',mode.name+' · '+mode.tag);h.appendChild(el('small','','Room '+M.code+' · '+fmtT(DUR-phaseT())));UI.sb.appendChild(h);UI.sb.appendChild(scoreTable());UI.sb.style.display='block'}
 function feedRow(parts){const f=G.$('feed');if(!f)return;const d=el('div','mpk');for(const[t,c,s]of parts){const sp=el(s?'em':'span','',t);if(c)sp.style.color=c;d.appendChild(sp)}f.prepend(d);while(f.children.length>6)f.lastChild.remove();setTimeout(()=>d.remove(),4500)}
 function feedMsg(t){if(!MP.live&&G.state!=='spec')return;feedRow([[t,'#f6efe6']])}
-function killFeed(by,vic,w){if(!MP.live&&G.state!=='spec')return;if(by&&by!==vic)feedRow([[nameOf(by),colorOf(by)],[WNAME[w]||'✕','',1],[nameOf(vic),colorOf(vic)]]);else feedRow([[nameOf(vic),colorOf(vic)],['eliminated','',1]])}
-function feedFrame(by,owner,w){if(!MP.live&&G.state!=='spec')return;feedRow(by?[[nameOf(by),colorOf(by)],[(WNAME[w]||'✕')+' ✕ frame','',1],[nameOf(owner),colorOf(owner)]]:[[nameOf(owner)+"'s frame",colorOf(owner)],['destroyed','',1]])}
+// weapon name for the feed: the attacker's loadout (presence x.lo = [weapon idx, attCode, frame type idx]) when it matches the hit code
+function wName(by,w){try{const W=WB.weapons,F=WB.frames;const rp=by&&by!==M.myId?M.peers.get(by):null;const lo=by===M.myId?MP.state.lo:rp&&rp.x&&rp.x.lo;
+    if(Array.isArray(lo)&&typeof w==='string'&&w.length===1){const d=W&&W.list[lo[0]|0];
+      if(d&&('gmqa'.indexOf(w)>=0&&d.cls!=='sword'||w==='b'&&d.cls==='sword'))return d.name;
+      if((w==='n'||w==='u')&&F&&F.byId){const t=F.byId[F.fromCode(lo[2])];const p=t&&(w==='n'?t.weapon:t.ability);if(p&&p.name)return p.name}}}catch(e){}
+  return WNAME[w]||'✕'}
+function killFeed(by,vic,w){if(!MP.live&&G.state!=='spec')return;if(by&&by!==vic)feedRow([[nameOf(by),colorOf(by)],[wName(by,w),'',1],[nameOf(vic),colorOf(vic)]]);else feedRow([[nameOf(vic),colorOf(vic)],['eliminated','',1]])}
+function feedFrame(by,owner,w){if(!MP.live&&G.state!=='spec')return;feedRow(by?[[nameOf(by),colorOf(by)],[wName(by,w)+' ✕ frame','',1],[nameOf(owner),colorOf(owner)]]:[[nameOf(owner)+"'s frame",colorOf(owner)],['destroyed','',1]])}
 
 /* markers, edge arrows and radar: one canvas, drawn every rendered frame from the interpolated positions */
 const _p=new THREE.Vector3(),_q=new THREE.Vector3();let OW=0,OH=0,ODP=1;
@@ -1264,7 +1302,7 @@ function post(dt,t){
     if(L.slam&&!P.slam&&P.ground){evPush('sl',{p:[r2(P.pos.x),r2(P.pos.y),r2(P.pos.z)],f:r1(Math.max(0,P.slamY0-P.pos.y))});sendSoon()}L.slam=P.slam;
     // local presentation stays short in a match (hitstop / parry freeze / impact frames do not desync anyone, but keep them brief)
     if(G.hitstop>.06)G.hitstop=.06;if(G.slowmo>.12)G.slowmo=.12;if(G.impT>.2)G.impT=.2}
-  for(const rp of M.peers.values())cable(rp);
+  for(const rp of M.peers.values()){cable(rp);if(rp.gunM)gunArm(rp,dt)}
   sendPresence(false);
   if(M.ovOn)drawOverlay();if(M.ovOn)drawTop(false);if(M.sbHeld&&(t|0)%250<20)drawSB();
   if(cenT>0){cenT-=dt;if(cenT<=0&&UI.cen){UI.cen.style.opacity=0}}
@@ -1292,6 +1330,7 @@ MP.on=function(type,fn){if(typeof type!=='string'||typeof fn!=='function')return
 
 /* ------------------------------------------------------------------------------------------------ init */
 MP.init=function(g){G=g;
+  try{if(WB.arsenal&&WB.arsenal.exemplars&&G.scene)WB.arsenal.exemplars(G.scene)}catch(e){}
   const st=document.createElement('style');st.id='mp-css';st.textContent=CSS;document.head.appendChild(st);
   buildMenu();buildMPUI();
   G.HK.frame.unshift(MP.pre);G.HK.frame.push(MP.post);G.HK.reset.push(onReset);

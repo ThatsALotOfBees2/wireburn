@@ -239,6 +239,12 @@ button:disabled{cursor:progress;filter:saturate(.6) brightness(.85)}button:disab
 <script src="js/p2p.js"></script>
 <script src="js/mp.js"></script>
 <script src="js/rodeo.js"></script>
+<script src="js/destruct.js"></script>
+<script src="js/frames.js"></script>
+<script src="js/weapons.js"></script>
+<script src="js/vmarsenal.js"></script>
+<script src="js/armory.js"></script>
+<script src="js/loadout.js"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -277,6 +283,8 @@ for(let i=0;i<48;i++)rnd();
 const CITY=WB.city;
 const GC=16,grid=new Map(),gk=(i,j)=>i*100003+j;let qid=0;
 function gridAdd(b){for(let i=Math.floor(b.min.x/GC);i<=Math.floor(b.max.x/GC);i++)for(let j=Math.floor(b.min.z/GC);j<=Math.floor(b.max.z/GC);j++){const k=gk(i,j);let c=grid.get(k);if(!c)grid.set(k,c=[]);c.push(b)}}
+// DESTRUCTION: broken props and carved facades leave the grid (rayHit, groundAt, blocked, near stop seeing them); WB.destruct.reset rebuilds it
+function gridRemove(b){for(let i=Math.floor(b.min.x/GC);i<=Math.floor(b.max.x/GC);i++)for(let j=Math.floor(b.min.z/GC);j<=Math.floor(b.max.z/GC);j++){const k=gk(i,j),c=grid.get(k);if(!c)continue;const n=c.indexOf(b);if(n>=0)c.splice(n,1);if(!c.length)grid.delete(k)}}
 function near(x0,z0,x1,z1){qid++;const out=[];for(let i=Math.floor(x0/GC);i<=Math.floor(x1/GC);i++)for(let j=Math.floor(z0/GC);j<=Math.floor(z1/GC);j++){const c=grid.get(gk(i,j));if(c)for(const b of c)if(b.q!==qid){b.q=qid;out.push(b)}}return out}
 const pads=[];
 // collision box + record it for the city visuals ('bld' still draws one number from rnd, exactly like before, and uses it as its style seed)
@@ -425,14 +433,17 @@ function reset(){
 const hint=t=>{const b=$('banner');b.textContent=t;b.classList.remove('on');void b.offsetWidth;b.classList.add('on')};
 
 /* ---------- settings + input ---------- */
-const ACTIONS=[['fwd','Move forward','KeyW'],['back','Move back','KeyS'],['left','Move left','KeyA'],['right','Move right','KeyD'],['jump','Jump / wallrun (frame: jetpack)','Space'],['dash','Dash','ShiftLeft'],['slide','Slide / ground slam','KeyC'],
-  ['melee','Blade (frame: fire)','Mouse0'],['gun','Sidearm (hold)','KeyQ'],['reload','Reload','KeyR'],['parry','Parry','KeyF'],['alt','Grapple (frame: rockets)','Mouse2'],['frame','Call frame','KeyV'],['use','Get in / out of frame','KeyE']];
-const DEF={...WB.gfx.DEF,...WB.weather.DEF,lines:true,lunge:true,sens:1,invert:false,fov:90,shake:1,hitstop:true,impact:true,perfectWin:.1,vol:.8,aa:false,aaSize:.1,aaShow:false,aaPri:'near',binds:Object.fromEntries(ACTIONS.map(a=>[a[0],a[2]]))};
+const ACTIONS=[['fwd','Move forward','KeyW'],['back','Move back','KeyS'],['left','Move left','KeyA'],['right','Move right','KeyD'],['jump','Jump / wallrun (frame: jetpack)','Space'],['dash','Dash','ShiftLeft'],['slide','Slide / ground slam (3 m+ up)','KeyC'],
+  ['melee','Fire / swing (frame: cannons)','Mouse0'],['aim','Aim / sword block (frame: ability)','Mouse2'],['alt','Grapple','KeyQ'],['reload','Reload','KeyR'],['qm','Quick melee','KeyF'],
+  ['w1','Primary weapon','Digit1'],['w2','Secondary weapon','Digit2'],['w3','Anti-frame weapon','Digit3'],['frame','Call frame','KeyV'],['use','Get in / out of frame','KeyE']];
+const DEF={...WB.gfx.DEF,...WB.weather.DEF,lines:true,lunge:true,sens:1,invert:false,fov:90,shake:1,hitstop:true,impact:true,perfectWin:.1,vol:.8,aa:true,aaSize:.05,aaShow:true,aaPri:'near',adsSens:1,wheel:true,bindsV:2,setV:2,binds:Object.fromEntries(ACTIONS.map(a=>[a[0],a[2]]))};
+const SLAM_MIN=3,LOD=WB.loadout; // ground slam needs 3 m+ above the ground under the pilot; LOD = weapon slots, ring HUD, aim assist (js/loadout.js)
 let S=JSON.parse(JSON.stringify(DEF));
 try{const v=JSON.parse(localStorage.getItem('wb-settings')||'null');if(v)S=Object.assign(S,v,{binds:Object.assign({},DEF.binds,v.binds||{})})}catch(e){}
 const saveS=()=>{try{localStorage.setItem('wb-settings',JSON.stringify(S))}catch(e){}};
+LOD.migrate(S,DEF,saveS);
 const K=a=>!!keys[S.binds[a]],KP=a=>!!pressed[S.binds[a]];
-const keyName=c=>({Mouse0:'Left click',Mouse1:'Middle click',Mouse2:'Right click',Mouse3:'Mouse 4',Mouse4:'Mouse 5',Space:'Space',ShiftLeft:'L Shift',ShiftRight:'R Shift',ControlLeft:'L Ctrl',ControlRight:'R Ctrl',AltLeft:'L Alt',AltRight:'R Alt',Tab:'Tab',CapsLock:'Caps',Backquote:'`',Enter:'Enter'})[c]||c.replace(/^Key|^Digit/,'').replace(/^Arrow/,'Arrow ');
+const keyName=c=>c==null?'-':({Mouse0:'Left click',Mouse1:'Middle click',Mouse2:'Right click',Mouse3:'Mouse 4',Mouse4:'Mouse 5',Space:'Space',ShiftLeft:'L Shift',ShiftRight:'R Shift',ControlLeft:'L Ctrl',ControlRight:'R Ctrl',AltLeft:'L Alt',AltRight:'R Alt',Tab:'Tab',CapsLock:'Caps',Backquote:'`',Enter:'Enter'})[c]||c.replace(/^Key|^Digit/,'').replace(/^Arrow/,'Arrow ');
 const KN=a=>keyName(S.binds[a]);
 let listening=null;
 function press(code){if(!keys[code])pressed[code]=true;keys[code]=true}
@@ -445,9 +456,10 @@ let lockT=0,lmx=0,lmy=0;
 addEventListener('mousemove',e=>{if(state!=='play'||MP.noLook)return;const mx=e.movementX,my=e.movementY;
   if(performance.now()-lockT<120)return;
   if((Math.abs(mx)>350&&Math.abs(mx)>Math.abs(lmx)*8+150)||(Math.abs(my)>350&&Math.abs(my)>Math.abs(lmy)*8+150)){lmx=lmy=0;return}
-  lmx=mx;lmy=my;const s=.0022*S.sens;yaw-=mx*s;pitch=clamp(pitch-my*s*(S.invert?-1:1),-1.5,1.5)});
+  lmx=mx;lmy=my;const s=.0022*S.sens*LOD.sensK;yaw-=mx*s;pitch=clamp(pitch-my*s*(S.invert?-1:1),-1.5,1.5)});
 addEventListener('mousedown',e=>{if(listening){const t=e.target.closest&&e.target.closest('button');if(t&&!t.classList.contains('listen')){stopListen();return}e.preventDefault();bind(listening,'Mouse'+e.button);return}if(state!=='play'||MP.noLook)return;press('Mouse'+e.button)});
 addEventListener('mouseup',e=>{keys['Mouse'+e.button]=false});
+addEventListener('wheel',e=>{if(state==='play'&&!MP.noLook)LOD.wheel(e.deltaY)},{passive:true}); // weapon slots (js/loadout.js); passive, never preventDefault
 addEventListener('contextmenu',e=>e.preventDefault());
 function lock(){initAudio();try{ac&&ac.resume()}catch(e){}const plain=()=>{try{const r=cv.requestPointerLock();if(r&&r.catch)r.catch(()=>{})}catch(e){}};
   try{const r=cv.requestPointerLock({unadjustedMovement:true});if(r&&r.catch)r.catch(plain);else if(!r)0}catch(e){plain()}
@@ -467,25 +479,42 @@ function hurt(d,from){if(from)dmgDir(from);styleHit();if(inMech){frame.hp-=d;sha
 function damage(e,d){if(e.mp){MP.damage(e,d);return}if(e.dead)return;e.hp-=d;hitMark(e.hp<=0);e.flash=.09;if(!frame)core=Math.min(100,core+cm()*d*.05);if(e.hp<=0)kill(e)}
 function kill(e){e.dead=true;ACT.kill(e);eMeshes=eMeshes.filter(m=>m.userData.e!==e);enemies.splice(enemies.indexOf(e),1);kills++;award(e);
   if(e.type==='runner')boom(e.center(),2.6);sfx('kill',.7)||snd(.6,300,.7);if(!frame)core=Math.min(100,core+cm()*(e.type==='mech'?25:5))}
-function splash(pos,r,dmg,owner){if(owner==='v')return;   // 'v': another pilot's rocket, visual only (its shooter resolves the damage)
+function splash(pos,r,dmg,owner){if(owner==='v')return;if(WB.destruct&&WB.destruct.ready)WB.destruct.blast(pos,r,dmg,dsrc==='drop'?'drop':'blast',owner); // DESTRUCTION: props + facade cells in the blast   // 'v': another pilot's rocket, visual only (its shooter resolves the damage)
   if(owner==='p'){for(const e of enemies.slice()){const d=e.center().distanceTo(pos);if(d<r+e.rad)damage(e,dmg*(1-.5*clamp(d/r,0,1)))}}
   else{const c=inMech?frame.pos.clone().add(new V3(0,3,0)):P.pos.clone().add(new V3(0,1,0));const d=c.distanceTo(pos);if(d<r+(inMech?2:.5))hurt(dmg*(1-.4*clamp(d/r,0,1)),pos)}}
 function fire(owner,from,dir,speed,dmg,r,color,size){const m=FX.proj(owner,from,dir,r,color,size);
   projs.push({m,pos:from.clone(),vel:dir.clone().multiplyScalar(speed),dmg,r,owner,life:5})}
 function updProj(dt){for(let i=projs.length-1;i>=0;i--){const p=projs[i];p.pos.addScaledVector(p.vel,dt);p.life-=dt;p.m.position.copy(p.pos);
   let hit=p.life<=0||p.pos.y<0||inBox(p.pos);
-  if(!hit&&p.owner==='e'&&!inMech&&P.parryT>0&&P.pos.clone().add(new V3(0,1,0)).distanceTo(p.pos)<2.6){p.owner='p';p.vel.copy(camDir().multiplyScalar(p.vel.length()*1.8));p.dmg*=(P.parryT>.32-S.perfectWin-.04*pk('parry')?9:5)*(1+.5*pk('parry'));p.src='parry';p.r=Math.max(p.r,2.5);p.life=3;FX.parry(p.m,p.pos);parried();continue}
+  if(!hit&&p.owner==='e'&&!inMech&&P.parryT>0&&P.pos.clone().add(new V3(0,1,0)).distanceTo(p.pos)<2.6&&LOD.coneVel(p.vel)){const d0=p.dmg;p.owner='p';p.vel.copy(camDir().multiplyScalar(p.vel.length()*1.8));p.dmg*=(P.parryT>.32-S.perfectWin-.04*pk('parry')?9:5)*(1+.5*pk('parry'));p.src='parry';p.r=Math.max(p.r,2.5);p.life=3;FX.parry(p.m,p.pos);LOD.blocked(d0*.6,parried());continue}
   if(!hit&&p.owner==='e'){const c=inMech?frame.pos.clone().add(new V3(0,3,0)):P.pos.clone().add(new V3(0,1,0));if(c.distanceTo(p.pos)<(inMech?2.4:.8))hit=true}
   if(!hit&&p.owner==='p')for(const e of enemies)if(e.center().distanceTo(p.pos)<e.rad)hit=true;
   if(hit){dsrc=p.src||'rocket';splash(p.pos,p.r,p.dmg,p.owner);boom(p.pos,p.r>2?p.r:1,p.src==='parry'?0x7fe6ff:p.owner==='p'?0xff8a3a:0xff3a2a);if(p.r>2)sfx('boomS',.6)||snd(.4,400,.4);FX.projEnd(p.m);projs.splice(i,1)}}}
-function aimTarget(){return null}   // aim assist removed (user request): shots go exactly where the crosshair points
-function hitscan(dmg,spread,muzzle,color){dsrc=inMech?'cannon':'gun';
+function aimTarget(o){return LOD.assist(o)}   // shot-only aim assist inside the ring HUD (js/loadout.js): bends the shot direction, never the camera; off in a frame
+function hitscan(dmg,spread,muzzle,color,o){
+  if(!o){dsrc=inMech?'cannon':'gun';   // 4-argument calls (frame cannons): today's behaviour; props / facades go to WB.destruct when it is present
   const tg=aimTarget();const dir=tg?tg.center().sub(camera.position).normalize():new V3(0,0,-1).applyQuaternion(camera.quaternion);if(tg)spread*=.4;dir.x+=R(-spread,spread);dir.y+=R(-spread,spread);dir.z+=R(-spread,spread);dir.normalize();
   const wh=rayHit(camera.position,dir,300);ray.set(camera.position,dir);ray.far=wh?wh.t:300;const h=ray.intersectObjects(eMeshes,false)[0]||wh;
+  if(WB.destruct&&WB.destruct.ray){const tH=h?(h.distance!=null?h.distance:h.t):300,dz=WB.destruct.ray(camera.position,dir,tH,dmg,inMech?'frame':'bullet');if(dz&&dz.stop&&dz.t<tH){camera.updateMatrixWorld();tracer(vmWorld(muzzle),dz.point,color);return}}
   const end=h?h.point:camera.position.clone().addScaledVector(dir,300);
   camera.updateMatrixWorld();tracer(vmWorld(muzzle),end,color);
   if(h&&h.object&&h.object.userData.e){FX.hitEnemy(h.point,dir,h.object.userData.e.type);damage(h.object.userData.e,dmg);sfx('marker',.45,1.2)||snd(.04,5000,.15,'highpass')}
-  else if(h)FX.impact(h.point,h.n,dir,inMech)}
+  else if(h)FX.impact(h.point,h.n,dir,inMech);return}
+  // pilot weapons (js/loadout.js): o={src,near,far,min,armor,pierce,quiet,pellet,tg,noTracer,kind}: falloff by hit distance, armor multiplier vs
+  // frames / mechs, pierce (each extra target at .8x), one shared aim-assist decision per trigger pull (o.tg), props / facades via WB.destruct
+  dsrc=o.src||'gun';const tg=o.tg!==undefined?o.tg:aimTarget(o);
+  const dir=tg?tg.center().sub(camera.position).normalize():camDir();if(tg)spread*=.4;dir.x+=R(-spread,spread);dir.y+=R(-spread,spread);dir.z+=R(-spread,spread);dir.normalize();
+  const wh=rayHit(camera.position,dir,300);ray.set(camera.position,dir);ray.far=wh?wh.t:300;const hs=ray.intersectObjects(eMeshes,false);
+  let tEnd=wh?wh.t:300,stop=null;
+  if(WB.destruct&&WB.destruct.ray){const t1=hs.length?Math.min(hs[0].distance,tEnd):tEnd,dz=WB.destruct.ray(camera.position,dir,t1,dmg,inMech?'frame':o.kind||'bullet');if(dz&&dz.stop&&dz.t<t1){tEnd=dz.t;stop=dz}}
+  const pc=o.pierce|0,seen=[];let d=dmg,n=0,last=null;
+  for(const h of hs){if(h.distance>tEnd)break;const e=h.object.userData.e;if(!e||seen.includes(e))continue;seen.push(e);
+    const r=h.distance,fall=r<=o.near||!(o.far>o.near)?1:r>=o.far?o.min:1-(1-o.min)*(r-o.near)/(o.far-o.near);
+    FX.hitEnemy(h.point,dir,e.type);damage(e,d*fall*((e.type==='mech'||e.isFrame)?(o.armor||1):1));if(!o.snd){o.snd=1;sfx('marker',.45,1.2)||snd(.04,5000,.15,'highpass')}
+    last=h.point;if(++n>pc)break;d*=.8}
+  let end;if(n>pc)end=last;else if(stop)end=stop.point;else if(wh){end=wh.point;FX.impact(wh.point,wh.n,dir,inMech)}else end=camera.position.clone().addScaledVector(dir,300);
+  if(!o.noTracer&&!o.quiet){camera.updateMatrixWorld();tracer(vmWorld(muzzle),end,color)}
+  return n}
 
 const camDir=()=>new V3(0,0,-1).applyQuaternion(camera.quaternion);
 function parried(){const perfect=P.parryT>.32-S.perfectWin-.04*pk('parry');if(perfect){styleAdd(70,'Perfect parry');chal('perfect')}else styleAdd(35,'Parry');P.parryCD=0;P.parryT=Math.max(P.parryT,.15);for(const id of['pf','wf']){const b=$(id);b.classList.remove('on');void b.offsetWidth;b.classList.add('on')}$('pf').textContent=perfect?'PERFECT':'Parry';$('pf').classList.toggle('perf',perfect);
@@ -507,7 +536,7 @@ function spawnRunner(){const e={type:'runner',pos:groundSpawn(.6),vel:new V3(),r
   e.center=()=>e.pos.clone().add(new V3(0,1.1,0));reg(e)}
 function spawnMech(){let p=groundSpawn(1.6);
   const e={type:'mech',pos:p,vel:new V3(),r:1.6,h:6,step:1.2,ground:true,hp:1200,rad:2.6,cd:R(2,4),burst:0,bt:0,ph:0,g:makeFrame(0x34303e,0x1d1a25,0xff2a1a)};
-  e.center=()=>e.pos.clone().add(new V3(0,3.5,0));reg(e)}
+  e.center=()=>e.pos.clone().add(new V3(0,3.5,0));if(FRG)WB.frames.enemy(e,FRG);reg(e)}
 function reg(e){e.mats=[];e.flash=0;for(const m of e.g.userData.hit){m.userData.e=e;eMeshes.push(m)}enemies.push(e);ACT.add(e)}
 function target(){return inMech?frame.pos.clone().add(new V3(0,4,0)):P.pos.clone().add(new V3(0,1.2,0))}
 function updEnemies(dt){
@@ -531,18 +560,19 @@ function updEnemies(dt){
         arm.rotation.x=0;if(L<(inMech?5:2.8)){e.st='wind';e.t=.42}}
       else if(e.st==='wind'){e.vel.x*=.8;e.vel.z*=.8;arm.rotation.x=-2.2*(1-e.t/.42);
         if(e.t<=0){e.st='rec';e.t=.55;arm.rotation.x=1;
-          if(L<(inMech?6:3.4)){if(!inMech&&P.parryT>0){const pf=parried();e.stun=pf?2.6:1.5;dsrc='parry';damage(e,pf?95:50)}else{hurt(16,c);if(!inMech)P.vel.addScaledVector(d,9).y+=4;sfx('punch',.7,.8)||snd(.15,1200,.3)}}}}
+          if(L<(inMech?6:3.4)){if(!inMech&&P.parryT>0&&LOD.conePt(c)){const pf=parried();LOD.blocked(18,pf);e.stun=pf?2.6:1.5;dsrc='parry';damage(e,pf?95:50)}else{hurt(16,c);if(!inMech)P.vel.addScaledVector(d,9).y+=4;sfx('punch',.7,.8)||snd(.15,1200,.3)}}}}
       else if(e.t<=0)e.st='chase';
       e.vel.y-=24*dt;moveBody(e,dt);e.g.position.copy(e.pos);e.aimYaw=Math.atan2(-fl.x,-fl.z);{const hg=e.g.userData.hg;hg.position.copy(e.pos);hg.rotation.y=e.aimYaw;const rs=Math.hypot(e.vel.x,e.vel.z);e.ph=(e.ph||0)+rs*dt*1.1;const sw=Math.sin(e.ph)*.8*clamp(rs/8,0,1);e.g.userData.legs[0].rotation.x=sw;e.g.userData.legs[1].rotation.x=-sw;e.g.userData.la.rotation.x=-sw*.6;hg.updateMatrixWorld(true)}e.g.updateMatrixWorld(true);
     }else{
       const fl=new V3(d.x,0,d.z).normalize(),sp=L>30?4.5:L<14?-2.5:0;
       e.vel.x=fl.x*sp;e.vel.z=fl.z*sp;e.vel.y-=30*dt;moveBody(e,dt);
       e.g.position.copy(e.pos);e.aimYaw=Math.atan2(-fl.x,-fl.z);{const hg=e.g.userData.hg;hg.position.copy(e.pos);hg.rotation.y=e.aimYaw;e.ph+=Math.abs(sp)*dt*.9;e.g.userData.legs.forEach((l,i)=>l.rotation.x=Math.sin(e.ph+i*Math.PI)*.45*(sp?1:0));hg.updateMatrixWorld(true)}e.g.updateMatrixWorld(true);
+      if(e.ft)WB.frames.enemyTick(e,dt,FRG,c,tg,tv,L,fl,sp);else{
       e.cd-=dt;if(e.cd<=0&&L<90&&los(c.clone().add(new V3(0,1.5,0)),tg)){e.cd=R(4,6);e.burst=4;e.bt=0}
       if(e.burst>0){e.bt-=dt;if(e.bt<=0){e.bt=.18;e.burst--;const from=c.clone().add(new V3(0,1.2,0)).addScaledVector(new V3(-fl.z,0,fl.x),e.burst%2?1.8:-1.8);
-        const aim=tg.clone().addScaledVector(tv,L/24*.5).sub(from).normalize();aim.x+=R(-.04,.04);aim.y+=R(-.03,.03);fire('e',from,aim.normalize(),24,18,3.5,0xffa040,.4);e.kick=e.burst%2?1:-1;sfx('rocket',.3,.7)||snd(.2,600,.2)}}
+        const aim=tg.clone().addScaledVector(tv,L/24*.5).sub(from).normalize();aim.x+=R(-.04,.04);aim.y+=R(-.03,.03);fire('e',from,aim.normalize(),24,18,3.5,0xffa040,.4);e.kick=e.burst%2?1:-1;sfx('rocket',.3,.7)||snd(.2,600,.2)}}}
     }}
-  if(!MP.live&&!enemies.length&&!pick){if(wave>=1&&pickedWave!==wave){pickedWave=wave;openPick()}if(!pick)waveT-=dt;if(waveT<=0){wave++;chal('wave',wave);for(let i=0;i<2+wave;i++)spawnDrone();for(let i=0;i<1+Math.floor(wave*1.2);i++)spawnRunner();for(let i=0;i<Math.floor((wave-1)/2);i++)spawnMech();hint('Wave '+wave);waveT=3}}
+  if(!MP.live&&!enemies.length&&!pick){if(FRG)WB.frames.plan(wave+1);if(wave>=1&&pickedWave!==wave){pickedWave=wave;openPick()}if(!pick)waveT-=dt;if(waveT<=0){wave++;chal('wave',wave);for(let i=0;i<2+wave;i++)spawnDrone();for(let i=0;i<1+Math.floor(wave*1.2);i++)spawnRunner();for(let i=0;i<Math.floor((wave-1)/2);i++)spawnMech();hint('Wave '+wave);waveT=3}}
 }
 
 /* ---------- frame ---------- */
@@ -582,7 +612,7 @@ function callFrame(){
   // step back while the landing volume intrudes into a box; boxes below the ray-hit height but above the landing ground (cars, crates) count too
   for(let i=0;i<12;i++){const gy=groundAt(p.x,p.z),y0=Math.min(p.y,gy),q=new V3(p.x,gy,p.z);if(!boxes.some(b=>y0<b.max.y-.1&&overlaps(q,1.6,6,b)))break;p.addScaledVector(f,-2)}
   p.y=groundAt(p.x,p.z);
-  frame={pos:new V3(p.x,p.y+150,p.z),gy:p.y,vel:new V3(0,-95,0),r:1.6,h:6.2,step:1.2,ground:false,hp:2500,max:2500,dropping:true,yaw,dashCD:0,rocketCD:0,ph:0,fuel:JETMAX(),jetCool:0,jetOn:false,jetFx:0,g:makeFrame(0xe8e0d4,0xd2452c,0x7fe6ff)};
+  frame={pos:new V3(p.x,p.y+150,p.z),gy:p.y,vel:new V3(0,-95,0),r:1.6,h:6.2,step:1.2,ground:false,hp:2500,max:2500,dropping:true,yaw,dashCD:0,rocketCD:0,ph:0,fuel:JETMAX(),jetCool:0,jetOn:false,jetFx:0,g:makeFrame(0xe8e0d4,0xd2452c,0x7fe6ff)};if(FRG)WB.frames.callFrame(frame,FRG);
   beam.position.set(p.x,p.y+80,p.z);beam.visible=true;core=0;hint('Frame inbound');sfx('up',.5)||snd(.5,1200,.2)}
 function updFrame(dt){
   if(!frame)return;const F=frame;
@@ -593,9 +623,9 @@ function updFrame(dt){
   F.g.position.copy(F.pos);F.g.rotation.y=F.yaw;F.g.visible=true;
   if(!inMech&&!F.dropping&&P.pos.distanceTo(F.pos)<5.5){$('prompt').textContent='Press '+KN('use')+' to get in';if(KP('use'))embark()}
 }
-function embark(){inMech=true;P.grap=null;P.slide=false;grapLine.visible=false;gun.visible=blade.visible=false;arms.visible=true;yaw=frame.yaw;hint('Frame online');sfx('sw',.6)||snd(.4,800,.3)}
+function embark(){if(FRG)WB.frames.embark(frame,FRG);inMech=true;P.grap=null;P.slide=false;grapLine.visible=false;gun.visible=blade.visible=false;arms.visible=true;yaw=frame.yaw;hint('Frame online');sfx('sw',.6)||snd(.4,800,.3)}
 function disembark(){inMech=false;gun.visible=blade.visible=true;arms.visible=false;const f=new V3(-Math.sin(yaw),0,-Math.cos(yaw));P.pos.copy(frame.pos).addScaledVector(f,-1).add(new V3(0,6.4,0));P.vel.set(f.x*4,7,f.z*4);frame.vel.set(0,0,0);frame.yaw=yaw}
-function eject(){if(MP.live)MP.frameLost();const p=frame.pos.clone();boom(p.clone().add(new V3(0,3,0)),8);sfx('big',1,.8)||snd(1,250,1);ACT.wreck(frame);frame=null;inMech=false;gun.visible=blade.visible=true;arms.visible=false;
+function eject(){if(FRG)WB.frames.eject(FRG);if(MP.live)MP.frameLost();const p=frame.pos.clone();boom(p.clone().add(new V3(0,3,0)),8);sfx('big',1,.8)||snd(1,250,1);ACT.wreck(frame);frame=null;inMech=false;gun.visible=blade.visible=true;arms.visible=false;
   P.pos.copy(p).add(new V3(0,7,0));P.vel.set(-Math.sin(yaw)*5,26,-Math.cos(yaw)*5);P.hp=Math.max(P.hp,60);hint('Frame lost · eject!')}
 function die(){if(MP.live){MP.die();return}state='dead';document.exitPointerLock&&document.exitPointerLock();const r=endRun(),rk=RANKS[runRank];pick=null;$('pick').hidden=true;
   $('rs').innerHTML=`<div class="big1"><small>Score</small><b class="cnt">0</b>${r.newBest?'<em>New best</em>':''}</div><div><small>Wave</small><b>${wave}</b></div><div><small>Kills</small><b>${RS.kills||0}</b></div><div><small>Top rank</small><b style="color:${rk[3]}">${rk[0]}</b></div><div><small>Top speed</small><b>${Math.round(RS.vmax||0)}<small> m/s</small></b></div>`;
@@ -624,12 +654,12 @@ function updPilot(dt){
     if(to){P.vault={from:P.pos.clone(),to,t:0,dur:.2,d:w.clone(),spd:Math.max(sp,9.5)};P.jbuf=0;P.wall=null;P.slide=false;shake=Math.max(shake,.07);sfx('cloth',.6,1.2)||(snd(.18,600,.22),snd(.06,2400,.08,'highpass'))}}
   if(P.vault)vaultStep(dt);else{
   if(P.ground&&P.pos.y<.3)for(const pd of pads)if(Math.abs(P.pos.x-pd.x)<1.9&&Math.abs(P.pos.z-pd.z)<1.9){P.vel.y=24;h.addScaledVector(sp>1?h.clone().normalize():f,4);sp=h.length();P.ground=false;P.coy=0;P.jumps=1;P.slide=false;shake=Math.max(shake,.08);sfx('field',.55,1.5)||(snd(.4,500,.35),snd(.15,3000,.12,'highpass'));FX.pad(pd);break}
-  if(KP('slide')&&!P.ground&&!P.slam&&!P.grap&&!P.lunge&&P.pos.y-groundAt(P.pos.x,P.pos.z)>1.5){P.slam=true;P.slamY0=P.pos.y;P.wall=null;P.wallCD=.2;P.dashT=0;h.set(0,0,0);sp=0;P.vel.y=-60;sfx('field',.45,2)||(snd(.15,300,.2),snd(.1,2000,.08,'highpass'))}
+  if(KP('slide')&&!P.ground&&!P.slam&&!P.grap&&!P.lunge&&P.pos.y-groundAt(P.pos.x,P.pos.z)>=SLAM_MIN){P.slam=true;P.slamY0=P.pos.y;P.wall=null;P.wallCD=.2;P.dashT=0;h.set(0,0,0);sp=0;P.vel.y=-60;sfx('field',.45,2)||(snd(.15,300,.2),snd(.1,2000,.08,'highpass'))}
   const landed=P.ground&&!P.wasGround;
   if(P.ground){P.coy=.12;P.groundT+=dt}else{P.coy-=dt;P.groundT=0}
   if(P.slam&&P.ground){P.slam=false;const fall=Math.max(0,P.slamY0-P.pos.y);P.slamPow=clamp(fall*.9,2,40);P.slamBounce=.22;
     const c=P.pos.clone().add(new V3(0,.5,0));dsrc='slam';for(const e of enemies.slice())if(e.center().distanceTo(c)<(7+fall*.08)*(1+.5*pk('slam')))damage(e,(30+fall*1.5)*flux()*(1+.5*pk('slam')));if(fall>6)styleAdd(20,'Slam');
-    FX.slam(P.pos,fall);boom(c,4+Math.min(fall*.1,4),0x7fe6ff);shake=Math.max(shake,.12+Math.min(fall*.006,.15));hitstop=Math.max(hitstop,.05);camera.fov-=4*S.shake;if(sfx('low',.9))sfx('plate',.7,.8);else{snd(.45,180,.6);snd(.2,1400,.25)}}
+    if(WB.destruct&&WB.destruct.ready)WB.destruct.blast(c,(7+fall*.08)*(1+.5*pk('slam')),(30+fall*1.5)*(1+.5*pk('slam')),'slam','p');FX.slam(P.pos,fall);boom(c,4+Math.min(fall*.1,4),0x7fe6ff);shake=Math.max(shake,.12+Math.min(fall*.006,.15));hitstop=Math.max(hitstop,.05);camera.fov-=4*S.shake;if(sfx('low',.9))sfx('plate',.7,.8);else{snd(.45,180,.6);snd(.2,1400,.25)}}
   if(landed){const vy=-P.lastVy;FX.land(P.pos,vy);P.landOff=-clamp(vy*.013,0,.3);if(vy>5)sfx('step',clamp(vy/20,.25,.9),.85)||snd(.12,380,clamp(vy/28,.06,.35));if(vy>9)shake=Math.max(shake,clamp((vy-9)*.012,0,.13));
     if(K('slide')&&sp>4){P.slide=true;h.setLength(sp+clamp(vy*.25,0,5)+(P.slideCD<=0?3:0));P.slideCD=1;sfx('cloth',.5,.75)||snd(.3,700,.15)}}
   if(P.ground){
@@ -679,34 +709,29 @@ function updPilot(dt){
   P.landOff*=Math.max(0,1-dt*10);if(P.stepped>0)P.upT=.12;P.stepOff=(P.stepOff-(P.stepped||0))*Math.max(0,1-dt*14);P.stepped=0;
   if(P.ground&&!P.slide)P.bob+=hs*dt*1.25;const bobY=P.ground&&!P.slide?Math.sin(P.bob*2)*.035*clamp(hs/10,0,1):0;
   roll+=((P.wall?-P.wall.dot(rt)*.22:P.slide?.05:-st*(P.ground?.02:.035))-roll)*Math.min(1,dt*10);
-  camera.fov+=((S.fov+clamp(hs-10,0,40)*.55+(P.dashT>0?10:0))-camera.fov)*Math.min(1,dt*10);
+  {const fh=S.fov+clamp(hs-10,0,40)*.55+(P.dashT>0?10:0);camera.fov+=((LOD.adsW>0?LOD.fovAt(fh):fh)-camera.fov)*Math.min(1,dt*10)} // ADS: zoom only (js/loadout.js)
   // blade
-  if(K('melee')&&P.meleeCD<=0&&!P.lunge){P.meleeCD=.42;swing=0;swingDir=lastDir=-lastDir;trailHot=0;sfx('swish',.5,1.3)||snd(.16,1100,.22,'bandpass');WB.vm.ev('swing',swingDir);
-    const t=meleeTarget(2.4,.5)||(S.lunge&&KP('melee')&&meleeTarget(8,.95));if(t){if(t.L<2.4)strike(t.e);else{P.lunge=t.e;P.lungeT=.3}}}
-  if(KP('parry')&&P.parryCD<=0){P.parryT=.32;P.parryCD=.85;swing=0;swingDir=0;sfx('sw',.4,1.3)||snd(.1,2400,.12,'highpass');WB.vm.ev('parry')}
+  LOD.sword(dt);   // sword (Primary = Burnline): hold aim to block; the press opens the perfect-parry window; guard (js/loadout.js)
+  if(K('melee')&&P.meleeCD<=0&&!P.lunge&&LOD.swingOK()){P.meleeCD=.42;swing=0;swingDir=lastDir=-lastDir;trailHot=0;sfx('swish',.5,1.3)||snd(.16,1100,.22,'bandpass');WB.vm.ev('swing',swingDir);
+    const t=meleeTarget(2.4,.5)||(S.lunge&&KP('melee')&&meleeTarget(8,.95));if(t){if(t.L<2.4)strike(t.e);else{P.lunge=t.e;P.lungeT=.3}}
+    else if(WB.destruct)WB.destruct.melee(camera.position,camDir(),2.6,55*flux(),'melee')}   // integrate: the sword cuts props / cracks walls (js/destruct.js)
   swing=Math.min(1,swing+dt*5);
-  // sidearm
-  if(KP('reload')&&P.ammo<MAXA()&&P.reload<=0)P.reload=RL;
-  if(P.reload>0){const t0=RL-P.reload;P.reload-=dt*(1+.35*pk('quick'));const t1=RL-P.reload,at=x=>t0<x&&t1>=x;
-    if(at(.12))sfx('click',.5,1.3)||snd(.06,2600,.12,'highpass');
-    if(at(.3)){ejectMag();sfx('swish',.45,.85)||snd(.16,1100,.18,'bandpass')}
-    if(at(.7))sfx('click',.65,1)||snd(.08,2500,.15,'highpass');
-    if(at(.9))sfx('sw',.6,.85)||snd(.1,1600,.15);
-    if(P.reload<=0){P.reload=0;P.ammo=MAXA()}}
-  if(K('gun')&&P.gunCD<=0&&P.reload<=0&&P.ammo>0){P.gunCD=.13;hitscan(16*flux()*(1+.3*pk('coil')),.01,gunMuz,0xffd9a0);pitch+=.006;P.kick=1;P.slideK=1;WB.vm.ev('shot');sfx('laser',.35)||snd(.08,2600,.22);ejectCase();if(--P.ammo<=0)P.reload=RL+.15}
+  // weapons (js/loadout.js): slot switch (1/2/3, wheel), ADS, reload, fire modes, projectiles, quick melee. The Ember-12 rear screen shows the live mag
+  LOD.tick(dt);
+  {const a=LOD.screenAmmo();if(a!==LOD.shown){LOD.shown=a;drawAmmo(a<0?0:a,a<0)}}ammoShown=P.reload>0?-1:P.ammo;
   animGun(dt,hs);
   // blade heat glow, trail, poses and the gun animation are driven per frame by WB.vm.update (vsway)
   if(P.grap){grapLine.visible=true;FX.grap(P.grap)}else grapLine.visible=false;
   camera.position.set(P.pos.x,P.pos.y+eyeY+P.landOff+P.stepOff+bobY,P.pos.z);
 }
-const RL=1.25;
-function ejectMag(){const rt=new V3(1,0,0).applyQuaternion(camera.quaternion);spawnDebris(magWorld(),vmWorld(mag),rt.multiplyScalar(-1.2).add(new V3(P.vel.x,Math.min(P.vel.y,0)-1.5,P.vel.z)),4)}
-function ejectCase(){const q=camera.quaternion,v=new V3(2.6,2.2,.6).applyQuaternion(q).add(P.vel);WB.vm.spawnCase(vmWorld(VMX.port),v)}
+let RL=1.25; // the active reload's duration (js/loadout.js sets it); P.reload counts down from it
+function ejectMag(){const rt=new V3(1,0,0).applyQuaternion(camera.quaternion),mo=WB.vm.magObj&&WB.vm.magObj();spawnDebris(magWorld(),vmWorld(mo||mag),rt.multiplyScalar(-1.2).add(new V3(P.vel.x,Math.min(P.vel.y,0)-1.5,P.vel.z)),4)}
+function ejectCase(){const q=camera.quaternion,v=new V3(2.6,2.2,.6).applyQuaternion(q).add(P.vel),po=WB.vm.port&&WB.vm.port();WB.vm.spawnCase(vmWorld(po||VMX.port),v)}
 const sm=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
 function animGun(dt,hs){P.kick=Math.max(0,P.kick-dt*9);P.slideK=Math.max(0,P.slideK-dt*20);
   const want=P.reload>0?-1:P.ammo;if(want!==ammoShown){ammoShown=want;drawAmmo(P.ammo,P.reload>0)}}
 const flux=()=>1+clamp((Math.hypot(P.vel.x,P.vel.z)-10+3*pk('flux'))/20,0,1.5);
-function updMech(dt){
+function updMech(dt){if(frame.ft){updMechT(dt);return}
   const F=frame,{f,w}=inputs();F.dashCD-=dt;F.rocketCD-=dt;
   const h=new V3(F.vel.x,0,F.vel.z),sp=h.length();
   if(!F.ground&&F.jetOn){}else if(sp>9)h.setLength(Math.max(8,sp-(F.ground?30:6)*dt));else h.lerp(w.clone().multiplyScalar(8),1-Math.exp(-(F.ground?6:2)*dt));
@@ -726,8 +751,34 @@ function updMech(dt){
   const firing=K('melee');spinV+=((firing?40:0)-spinV)*Math.min(1,dt*(firing?6:1.5));mheat=clamp(mheat+(firing?dt*.16:-dt*.4),0,1);
   for(const fa of VMX.fireArm){fa.position.z=-.95+(firing?Math.sin(time*95+fa.userData.s)*.012:0);fa.position.y=-.6+bob*.15} // gameplay rocket anchors: the original arm transforms (visual cannons animate in vm)
   fireCD-=dt;if(K('melee')&&fireCD<=0){fireCD=.065;const mz=muz[Math.floor(time*30)%2];{const cz=VMX.altMuz();hitscan(30,.018,cz.userData.vis||cz,0xffb060);pitch+=.002;WB.vm.ev('cannon',cz)}sfx('laser',.22,.75)||snd(.1,900,.25)}
-  if(KP('alt')&&F.rocketCD<=0){F.rocketCD=5;salvo=6;salvoT=0}
+  if(KP(S.binds.aim?'aim':'alt')&&F.rocketCD<=0){F.rocketCD=5;salvo=6;salvoT=0}
   if(salvo>0){salvoT-=dt;if(salvoT<=0){salvoT=.08;salvo--;camera.updateMatrixWorld();const d=VMX.rocketAim(salvo%2,new V3(R(-.04,.04),R(-.03,.03),-1).normalize().applyQuaternion(camera.quaternion));fire('p',vmWorld(muz[salvo%2]),d,55,110,5,0xffa040,.35);sfx('rocket',.4)||snd(.25,700,.25)}}
+  if(KP('use'))disembark();
+  camera.position.set(F.pos.x,F.pos.y+5.4+bob,F.pos.z);
+}
+// typed frames (js/frames.js): the same movement / jet / camera code with the type's speed, dash charges and jet fuel; the weapon and
+// the ability run in WB.frames.tick (LMB primary, RMB ability). Pilot movement is untouched.
+function updMechT(dt){
+  const F=frame,FT=F.ft,{f,w}=inputs(),sm=WB.frames.speedMul(F),JM=F.jetMax,rv=WB.frames.ramVel(F);F.dashCD-=dt;
+  const h=new V3(F.vel.x,0,F.vel.z),sp=h.length();
+  if(rv)h.set(rv.x,0,rv.z);else if(!F.ground&&F.jetOn){}else if(sp>9*sm)h.setLength(Math.max(8*sm,sp-(F.ground?30:6)*dt));else h.lerp(w.clone().multiplyScalar(8*sm),1-Math.exp(-(F.ground?6:2)*dt));
+  // dash charges: each one comes back in 2.5 s (4x faster in Overdrive)
+  if(F.dashN<FT.dashN){F.dashR+=dt*(F.od>0?4:1);if(F.dashR>=2.5){F.dashR=0;F.dashN++}}else F.dashR=0;
+  if(!rv&&KP('dash')&&F.dashN>0&&F.dashCD<=0){h.addScaledVector(w.lengthSq()?w:f,24);F.dashN--;F.dashCD=.35;sfx('field',.5,1.2)||snd(.4,500,.3);shake=.3}
+  if(F.jetCool>0){F.jetCool-=dt;if(F.jetCool<=0){F.fuel=JM;hint('Jetpack ready')}}
+  const jet=K('jump')&&F.fuel>0&&F.jetCool<=0&&!(F.ground&&!KP('jump')&&!F.jetOn);
+  if(jet){if(!F.jetOn){sfx('field',.5,.6)||snd(.3,400,.3)}F.jetOn=true;F.fuel-=dt;F.vel.y=Math.min(F.vel.y+(F.vel.y<0?75:48)*dt,10);if(F.pos.y>110)F.vel.y=Math.min(F.vel.y,0);
+    if(!rv)h.lerp(w.clone().multiplyScalar(16*sm),1-Math.exp(-2.5*dt));
+    F.jetFx-=dt;if(F.jetFx<=0)F.jetFx=.05;FX.jet(F);
+    if(Math.random()<dt*4)sfx('field',.25,.5+Math.random()*.2);shake=Math.max(shake,.02);
+    if(F.fuel<=0){F.fuel=0;F.jetCool=15;F.jetOn=false;hint('Jetpack overheated');sfx('glitch',.6,.6)||snd(.3,300,.3)}}
+  else{F.jetOn=false;if(F.jetCool<=0&&F.fuel<JM)F.fuel=Math.min(JM,F.fuel+dt*JM/15)}
+  F.vel.x=h.x;F.vel.z=h.z;if(!jet)F.vel.y-=30*dt;moveBody(F,dt);F.yaw=yaw;P.pos.copy(F.pos);P.vel.copy(F.vel);
+  F.ph+=Math.min(sp,9)*dt*.8;const bob=Math.abs(Math.sin(F.ph))*.18*clamp(sp/8,0,1);
+  camera.fov+=(S.fov-10-camera.fov)*Math.min(1,dt*6);roll*=.9;
+  const firing=K('melee');
+  for(const fa of VMX.fireArm){fa.position.z=-.95+(firing?Math.sin(time*95+fa.userData.s)*.012:0);fa.position.y=-.6+bob*.15}
+  WB.frames.tick(F,dt,FRG);
   if(KP('use'))disembark();
   camera.position.set(F.pos.x,F.pos.y+5.4+bob,F.pos.z);
 }
@@ -776,7 +827,7 @@ function openPick(){const lv=meta.level,pool=PERKS.filter(p=>p[4]<=lv&&pk(p[0])<
   $('pcards').innerHTML=opts.map((p,i)=>`<div class="pc"><kbd>${i+1}</kbd><b>${p[1]}${pk(p[0])?' '+'I'.repeat(pk(p[0])+1):''}</b><span>${p[2]}</span></div>`).join('');sfx('up',.6,.9)}
 function choosePick(i){if(!pick||!pick.opts[i])return;const p=pick.opts[i];PK[p[0]]=pk(p[0])+1;if(p[0]==='mag'&&P.reload<=0)P.ammo=MAXA();if(p[0]==='armor')P.hp+=25;if(p[0]==='dash')P.dashN++;
   pick=null;$('pick').hidden=true;waveT=2.5;feed(p[1]+' taken');sfx('sw',.6,1.1)}
-function pickTick(){if(!pick)return;for(let i=0;i<3;i++)if(pressed['Digit'+(i+1)]||pressed['Numpad'+(i+1)])choosePick(i)}
+let pickT0=-1;function pickTick(){if(!pick){pickT0=-1;return}if(pickT0<0)pickT0=time;if(time-pickT0<.4)return;for(let i=0;i<3;i++)if(pressed['Digit'+(i+1)]||pressed['Numpad'+(i+1)])choosePick(i)}
 
 // meta progression, kept between runs
 const xpFor=l=>300+l*200;
@@ -824,22 +875,19 @@ function hud(){
   for(let k=0;k<10;k++)hps.children[k].classList.toggle('on',hp*10>k+.01);hps.classList.toggle('low',hp<.3);
   $('hpl').textContent=inMech?'Frame armor':'Pilot';$('hpn').textContent=Math.max(0,Math.ceil(inMech?frame.hp:P.hp));
   const chip=(id,t,c)=>{const e=$(id);if(e.textContent!==t)e.textContent=t;e.className='chip'+(c?' '+c:'')};
-  if(inMech){const ct=$('ctag');ct.textContent=hp<.3?'armor critical':'online';ct.parentElement.classList.toggle('crit',hp<.3);
+  if(inMech&&frame.ft){const ct=$('ctag');ct.textContent=hp<.3?'armor critical':'online';ct.parentElement.classList.toggle('crit',hp<.3);WB.frames.hud(frame,FRG,chip);$('rr').style.opacity=0;$('lowa').textContent=''}
+  else if(inMech){const ct=$('ctag');ct.textContent=hp<.3?'armor critical':'online';ct.parentElement.classList.toggle('crit',hp<.3);
     chip('d1','Dash',frame.dashCD<=0?'on':'');chip('d2','Jet',frame.jetCool>0?'':frame.jetOn?'act':'on');chip('gch',KN('use')+' · exit','');
     $('fl').textContent=frame.jetCool>0?'Jetpack overheated':'Jet fuel';$('fb').style.width=(frame.jetCool>0?(1-frame.jetCool/15):frame.fuel/JETMAX())*100+'%';
     $('fs').textContent=frame.jetCool>0?'Ready in '+Math.ceil(frame.jetCool)+'s':'Hold '+KN('jump')+' to fly';
     $('wn').textContent='Twin rotary cannons';$('amn').textContent=Math.round(mheat*100)+'%';$('amx').textContent='heat';
     const f=clamp(1-frame.rocketCD/5,0,1);setPips(6,frame.rocketCD<=0?6:Math.floor(f*6),'rk');$('wbf').style.width=mheat*100+'%';
-    $('wst').textContent=frame.rocketCD>0?'Rockets reloading '+frame.rocketCD.toFixed(1)+'s':'Rockets ready · '+KN('alt');
+    $('wst').textContent=frame.rocketCD>0?'Rockets reloading '+frame.rocketCD.toFixed(1)+'s':'Rockets ready · '+KN(S.binds.aim?'aim':'alt');
     $('rr').style.opacity=0;$('lowa').textContent=''}
-  else{chip('d1','Dash '+P.dashN+'/'+MAXD(),P.dashN>=1?'on':'');chip('d2','Parry',P.parryCD<=0?'on':'');chip('gch','Grapple',P.grap?'act':P.grapCD>0?'':'on');
+  else{chip('d1','Dash '+P.dashN+'/'+MAXD(),P.dashN>=1?'on':'');{const g=LOD.chip();chip('d2',g[0],g[1])}chip('gch','Grapple',P.grap?'act':P.grapCD>0?'':'on');
     if(frame){$('fl').textContent=frame.dropping?'Frame inbound':'Frame on the ground';$('fb').style.width='100%';$('fs').textContent='Walk up and press '+KN('use')}
     else{$('fl').textContent=core>=100?'Frame ready · press '+KN('frame'):'Frame '+Math.floor(core)+'%';$('fb').style.width=core+'%';$('fs').textContent=core>=100?'Aim where it should land':'Builds from damage dealt'}
-    const rl=P.reload>0,prog=rl?clamp((RL-P.reload)/RL,0,1):0;
-    $('wn').textContent='Ember-12 · sidearm';$('amn').textContent=rl?'--':P.ammo;$('amx').textContent='/ '+MAXA();setPips(MAXA(),rl?0:P.ammo,P.ammo<=3?'low':'on');
-    $('wbf').style.width=prog*100+'%';$('wst').textContent=rl?'Reloading':P.ammo===0?'Empty':'Hold '+KN('gun')+' to fire · '+KN('reload')+' reload';
-    $('rr').style.opacity=rl?1:0;$('rr').firstElementChild.style.strokeDashoffset=100.5*(1-prog);
-    $('lowa').textContent=!rl&&P.ammo<=3?(P.ammo===0?'Reload':'Low ammo'):''}
+    LOD.hud()} // ring HUD (health + ammo around the crosshair), slot strip, reload bar (js/loadout.js)
 }
 
 /* ---------- settings screen ---------- */
@@ -880,7 +928,8 @@ function slider(box,[id,,label,,min,max,step,fmt]){
 function bind(a,code){const other=Object.keys(S.binds).find(k=>k!==a&&S.binds[k]===code);if(other)S.binds[other]=S.binds[a];S.binds[a]=code;listening=null;saveS();renderBody()}
 function stopListen(){if(listening){listening=null;if(!$('settings').hidden&&tab==='controls')renderBody()}}
 function renderKeys(){$('keylist').innerHTML=[[`${KN('fwd')} ${KN('left')} ${KN('back')} ${KN('right')}`,'Move · you always run'],[KN('jump'),'Jump, double jump · jump at a ledge to vault · hold beside a wall in the air to wallrun'],[KN('dash'),'Dash · 2 charges, works in the air'],
-  [KN('slide'),'Slide · in the air: ground slam, jump as you land to bounce'],[KN('melee'),'Blade · lunges at enemies within reach'],[KN('gun'),'Hold to fire your sidearm · '+KN('reload')+' reloads'],[KN('parry'),'Parry · press just before a hit lands for a perfect parry'],
+  [KN('slide'),'Slide · 3 m or more up in the air: ground slam, jump as you land to bounce'],[KN('melee'),'Fire, or swing the sword · it lunges at enemies within reach'],[KN('aim'),'Aim down sights · sword: hold to block shots, press just before a hit for a perfect parry'],
+  [`${KN('w1')} ${KN('w2')} ${KN('w3')}`,'Primary, secondary, anti-frame weapon · or the mouse wheel'],[KN('reload')+' · '+KN('qm'),'Reload · quick melee'],
   [KN('alt'),'Grapple · press again to let go'],[KN('frame')+' · '+KN('use'),'Call your frame · get in and out']].map(([k,t])=>`<kbd>${k}</kbd><span>${t}</span>`).join('')}
 $('sdone').onclick=closeSettings;$('opt1').onclick=()=>openSettings('menu');$('opt2').onclick=()=>openSettings('pause');
 $('sreset').onclick=()=>{if(tab==='controls')S.binds=Object.assign({},DEF.binds);else for(const o of OPTS[tab])S[o[0]]=DEF[o[0]];saveS();renderBody()};
@@ -962,8 +1011,38 @@ function frameStep(t){const dt=Math.max(0,Math.min(.05,(t-last)/1000));last=t;
    reads the player/frame state, never writes gameplay. Built here, after the city, the viewmodel and the fx, so the first-frame
    shader warm-up compiles it with everything else. WXI is one persistent object (no per-frame allocation). */
 const WEATHER=WB.weather.init({scene,camera,renderer,boxes,city:WB.city,vmHandles:VMX,S});
+/* frame types (js/frames.js): five more frame types for the player (Armory Frame tab) and the enemy waves. One adapter object over
+   the game scope; frames.js registers its own HK.frame (time-sliced builds, glow), HK.tick (walls, wells, lobbed shells) and HK.reset. */
+const FRG=WB.frames&&WB.frames.init?WB.frames.init({$,HK,S,scene,camera,FX,VMX,debris,
+  get projs(){return projs},get enemies(){return enemies},get eMeshes(){return eMeshes},get P(){return P},get frame(){return frame},get inMech(){return inMech},
+  get wave(){return wave},get time(){return time},get yaw(){return yaw},get state(){return state},
+  get mheat(){return mheat},set mheat(v){mheat=v},get spinV(){return spinV},set spinV(v){spinV=v},get shake(){return shake},set shake(v){shake=v},
+  get dsrc(){return dsrc},set dsrc(v){dsrc=v},
+  fire,splash,damage,hurt,moveBody,groundAt,rayHit,los,tracer,vmWorld,hint,sfx,snd,setPips,K,KP,KN,JETMAX}):null;
+/* ARSENAL (dev/DESIGN-arsenal.md 9): hidden exemplars of the 3 arsenal materials in vscene (compiled by the menu warm-up),
+   the Armory (main menu + pause entries) and its preview pass drawn right after the frame's GFX.render (nothing while closed). */
+if(WB.arsenal)try{WB.arsenal.exemplars(vscene)}catch(e){}
+if(WB.armory){WB.armory.init({renderer,vscene,vcam,GFX,HK,get state(){return state},mpLive:()=>{try{return!!MP.live}catch(e){return false}},
+    menuSound:k=>{try{sfx(k==='sel'?'sw':'marker',k==='sel'?.3:.16,k==='sel'?1.4:1.7)}catch(e){}}});
+  const gr=GFX.render;GFX.render=function(dt){const r=gr.apply(this,arguments);WB.armory.render(dt);return r}}
+/* CORE (js/loadout.js, dev/DESIGN-arsenal.md sections 4-8): weapon slots + fire pipeline, sword block / guard, ADS, quick melee, ring HUD and
+   shot-only aim assist. G = the game scope it may read / drive (getters, no per-frame allocation). */
+LOD.init({$,HK,DEF,SFX,camera,keys,K,KP,KN,gunMuz,VMX,ACTIONS,
+  get S(){return S},get P(){return P},get state(){return state},get inMech(){return inMech},get frame(){return frame},get enemies(){return enemies},get eMeshes(){return eMeshes},get projs(){return projs},
+  get time(){return time},get wave(){return wave},get kills(){return kills},get pick(){return pick},get busy(){return !!RODEO.busy},mpLive:()=>!!MP.live,
+  get swing(){return swing},set swing(v){swing=v},get swingDir(){return swingDir},set swingDir(v){swingDir=v},get pitch(){return pitch},set pitch(v){pitch=v},
+  get shake(){return shake},set shake(v){shake=v},get hitstop(){return hitstop},set hitstop(v){hitstop=v},get dsrc(){return dsrc},set dsrc(v){dsrc=v},get RL(){return RL},set RL(v){RL=v},
+  get hitscan(){return hitscan},get fire(){return fire},get damage(){return damage},get meleeTarget(){return meleeTarget},get parried(){return parried},
+  boom,sfx,snd,tone,los,rayHit,vmWorld,camDir,flux,pk,MAXHP,MAXA,ejectMag,ejectCase,hint,feed});
+HK.reset.push(()=>LOD.reset());HK.tick.push(dt=>LOD.post(dt));HK.frame.push(dt=>LOD.frame(dt));
+OPTS.look.push(...LOD.OPTS_LOOK);{const r=OPTS.effects.find(x=>x[0]==='perfectWin');if(r)r[3]='Time after pressing block (sword, right click) that counts as perfect'}
 const WXI={S,state,ts:1,vel:null,inMech:false,frame:null,ac:null,enemies:null}; // enemies: the rain keeps clear of them
 HK.reset.push(()=>WEATHER.reset());
+/* DESTRUCTION (js/destruct.js, dev/DESIGN-arsenal.md section 11): breakable props, facade holes and pockets, debris, wrecks, MP sync.
+   Initialised after the city, fx and weather so its pooled meshes sit in the scene for the first-frame shader warm-up (they reuse the
+   fx debris and city prop programs: no new programs). Registers its own HK.frame (debris, uploads, MP batching) and HK.reset. */
+if(WB.destruct&&WB.destruct.init)WB.destruct.init({scene,camera,boxes,grid,gk,GC,gridAdd,gridRemove,near,rayHit,groundAt,FX,sfx,snd,boom,splash,hurt,HK,
+  get P(){return P},get inMech(){return inMech},get frame(){return frame},get state(){return state},get dsrc(){return dsrc},set dsrc(v){dsrc=v}});
 HK.frame.push(dt=>{WXI.S=S;WXI.state=state;WXI.ts=state==='paused'?0:state==='play'?(hitstop>0?0:slowmo>0?.3:1):1;
   WXI.inMech=inMech;WXI.frame=frame;WXI.enemies=enemies;WXI.vel=inMech&&frame?frame.vel:P.vel;WXI.ac=ac;WEATHER.update(dt,camera,WXI)});
 /* multiplayer (js/mp.js): the game scope it may read / drive, as one adapter object. mp only acts inside a match (MP.live) or in its

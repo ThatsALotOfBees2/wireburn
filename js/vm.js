@@ -660,7 +660,7 @@ const _swT=new Pose();
 const SWP=[{snap:new Pose()},{snap:new Pose()}];let swI=0;
 function newSwing(type,dir,t){const s=SWP[swI^=1];s.type=type;s.dir=dir;s.t=t;s.lastT=undefined;s.rel=undefined;s.snap.copy(A.bladeP);A.sw=s;return s}
 /* events from the game code */
-vm.ev=function(type,a){if(!A)return;
+vm.ev=function(type,a){if(!A)return;if(loEv(type,a))return;
   if(type==='swing'){const now=A.t;A.combo=(now-A.lastSw<.75)?A.combo+1:0;A.lastSw=now;
     const ty=(A.combo%4===3)?'O':(A.combo%2===0?'A':'B');newSwing(ty,a,0);
     A.prev.trailHot=0}   // the game zeroes trailHot right before this event: re-arm the hit detector so back-to-back hits (trailHot 1 -> 0 -> 1 in one tick) still snap to contact
@@ -693,7 +693,8 @@ vm.reset=function(){if(!A)return;A.draw=0;A.sw=null;A.combo=0;A.shotT=A.flashT=A
   pv.trailHot=1;pv.slowmo=0;pv.vy=0;pv.reload=-1;pv.salvo=0;pv.fph=0;   // trailHot survives the game's reset: treat it as already seen (the next swing re-arms)
   for(const rg of H.armRig){rg.kick=0;rg.capState=-1;rg.podKick=0;rg.pod.position.z=rg.podZ;if(rg.X&&rg.X.resetTubes)rg.X.resetTubes()}A.podFlash[0]=A.podFlash[1]=0;clearCases();
   const R=A.rk;for(let i=0;i<2;i++){R.ix[i]=0;R.q[i].length=0;R.fired[i]=R.done[i]=0;R.loaded[i].fill(1);R.rf[i].fill(0);R.rl[i].fill(0);R.t[i]=9;A.beltAcc[i]=A.beltKick[i]=0;H.rkF[i].visible=H.rkB[i].visible=false}
-  R.n=R.seen=0;clearCockFx();H.cflash.visible=false};
+  R.n=R.seen=0;clearCockFx();H.cflash.visible=false;
+  if(LO.on){LO.bolt=null;LO.shot=LO.qm=LO.dry=LO.gb=LO.blkJ=9;LO.heat=LO.charge=0;LO.sw=null}};
 
 /* ---------------------------------------------------------------- per-frame update */
 // C: live view of game state (getters), rdt: real frame time
@@ -790,6 +791,7 @@ function updPilot(dt,rd,C){
   H.rig.position.set(ox,oy,oz);H.rig.rotation.set(orx,ory,orz,'YXZ');
   // draw / equip
   const dk=A.draw<.6?1-eob(A.draw/.6):0;
+  {const LVv=lvGet();if(LVv){if(updLoadout(dt,rd,C,LVv))return}else if(LO.on)loExit()}   // loadout mode (ARSENAL): guns drawn there, sword continues below
   // --- GUN (left)
   const g=A.gunP.copy(PS.gunRest);
   g.blend(PS.gunSprint,A.sprint*.85);
@@ -828,6 +830,7 @@ function updPilot(dt,rd,C){
   if(dk>0){g.p.y-=.3*dk;g.p.z+=.08*dk;g.q.multiply(_q1.setFromEuler(eu.set(-1.1*dk,.3*dk,.6*dk,'YXZ')))}
   // rack the slide at the end of the draw
   if(A.draw>.28&&A.draw<.5)slideBack=Math.max(slideBack,Math.sin((A.draw-.28)/.22*PI));
+  if(LO.on&&LO.sword)loSwordLeft(g);
   H.gunPose.position.copy(g.p);H.gunPose.quaternion.copy(g.q);H.spinG.rotation.x=spin;
   H.slide.position.z=.026*clamp(slideBack,0,1.05);
   H.mag.visible=magVis;H.mag.position.copy(H.MAG0);H.mag.position.y-=Math.cos(H.MGR)*magOff;H.mag.position.z+=Math.sin(H.MGR)*magOff;
@@ -857,6 +860,7 @@ function updPilot(dt,rd,C){
       swp.copy(PS.bladeParry);if(A.parryOk<.25){swp.p.z+=.05*Math.sin(clamp(A.parryOk/.25,0,1)*PI)}
       _swT.copy(sw.snap).blend(swp,eob(pin));swp.copy(_swT);base.blend(swp,1-rel);if(rel>=1)A.sw=null}
     else{swingPose(swp,sw,sw.t);const w=1-sst(TC,TD,sw.t);base.blend(swp,w);addTrail(sw,dt);if(sw.t>TD)A.sw=null}}
+  if(LO.on&&LO.sword)loBlade(base,dt);
   bl.copy(base);
   A.bk.step(dt);_q1.setFromEuler(eu.set(A.bk.x[3],A.bk.x[4],A.bk.x[5],'YXZ'));bl.q.multiply(_q1);bl.p.x+=A.bk.x[0];bl.p.y+=A.bk.x[1];bl.p.z+=A.bk.x[2];
   if(A.hitJ<.14){const k=(1-A.hitJ/.14)*(C.hitstop>0?1:.4);bl.p.x+=(Math.random()-.5)*.012*k;bl.p.y+=(Math.random()-.5)*.012*k;bl.q.multiply(_q1.setFromEuler(eu.set((Math.random()-.5)*.06*k,(Math.random()-.5)*.06*k,0)))}
@@ -900,6 +904,224 @@ function setFingers(arm,fp,op,openK,trig,tt){const s=arm.side,f=arm.f;
       f[i][j].rotation.set(-v,j===0?fp.sp[i]*s:0,0)}}
   // thumb: th = [spread toward the thumb side, palmar swing, roll]
   const t=arm.th,ok=openK*.5;t[0].rotation.set(-lerp(fp.th[1],op.th[1],ok),lerp(fp.th[0],op.th[0],ok)*s,lerp(fp.th[2],op.th[2],ok)*s,'YXZ');t[1].rotation.set(-lerp(fp.tc[0],op.tc[0],openK),0,0);t[2].rotation.set(-lerp(fp.tc[1],op.tc[1],openK),0,0)}
+
+/* ---------------------------------------------------------------- loadout mode (ARSENAL lane, dev/DESIGN-arsenal.md 5.4 / 9.2) */
+// Active only while WB.loadout.vm (CORE) exists; without it every line above behaves exactly as before (A-T6).
+// Guns: the model hangs under H.gunPose (rodeo stow still hides it), the RIGHT hand holds the grip (mirror of HG) and the LEFT hand
+// supports, reloads, works bolts / pumps, fires the grapple and throws the quick melee. Sword: the legacy blade rig (right hand);
+// the left hand rests low and still carries the grapple launcher. Nothing here writes the camera.
+const LO={palm:null,tilt:[.38,.15,-.55,-.05,.09,0],on:false,st:null,M:null,sw:null,sword:false,heat:0,spin:0,cyl:0,cylTo:0,charge:0,qm:9,dry:9,bolt:null,gb:9,blkJ:9,guard:1,
+  ads:0,alt:0,shot:9,kick:1,drawDur:.4,rlT:-1,tip:null,hp:new Pose(),sp:new Pose(),tp:new Pose(),ap:new Pose(),xp:new Pose(),pose:{},
+  rest:new Pose(),lay:{},mag:new V3(),grab:new V3(),hand:new V3()};
+const HGR=new Pose(),HSU=new Pose(),HSC=new Pose(),HSA=new Pose();let loInit=false;
+const _lm=new M4(),_lm2=new M4(),_lv=new V3(),_lv2=new V3(),_lv3=new V3(),_lq=new Q4(),_lq2=new Q4(),_one=new V3(1,1,1);
+// eye distance (m) from the camera to the sight point at full ADS, per optic (irons: rear aperture / notch)
+const EYE={irons:.14,pistol:.3,rd1:.17,x1p:.26,holo:.18,x2:.1,x3:.1,x6:.212};   // x6: eye at the eyepiece (the sight point is the front reticle, the tube is .21 long), so the rear rim is never a lit ring round the view
+// hip rest per hold (gun origin = grip web, rig space) + layer offsets ([dp], [euler])
+const HOLDP={rifle:[[.125,-.185,-.34],[0,.04,0]],long:[[.125,-.18,-.33],[0,.04,0]],bullpup:[[.125,-.19,-.29],[0,.04,0]],pistol:[[.13,-.19,-.36],[0,.06,0]],shoulder:[[.13,-.2,-.3],[0,.04,0]]};
+const LAYS={sprint:[[-.03,-.05,.05],[-.32,.5,.55]],slide:[[-.03,-.025,.02],[-.05,.12,.38]],wall:[[-.07,.0,.02],[.05,.25,.45]],slam:[[-.01,.11,-.02],[.55,.05,.1]],
+  slamHit:[[0,-.06,-.03],[-.35,0,0]],vault:[[0,-.12,.05],[-.45,.3,.35]],grap:[[.02,-.04,.03],[-.12,-.1,-.15]],hol:[[.02,-.3,.08],[-1.1,-.3,-.5]]};
+// hand pose (hand bone in gun space) from its knuckle-line axis X and back-of-hand normal Y, grip centre in the palm (as HG)
+function mkH(o,x,y){const X=new V3(...x).normalize(),Y=new V3(...y);Y.addScaledVector(X,-Y.dot(X)).normalize();const Z=new V3().crossVectors(X,Y);
+  o.q.setFromRotationMatrix(_mb.makeBasis(X,Y,Z));o.p.copy(LO.palm).applyQuaternion(o.q).negate();return o}
+function initLO(){if(loInit)return;loInit=true;
+  HGR.p.set(-HG.p.x,HG.p.y,HG.p.z);HGR.q.set(HG.q.x,-HG.q.y,-HG.q.z,HG.q.w);
+  const palm=_lv.copy(HG.p).negate().applyQuaternion(_lq.copy(HG.q).invert()).clone();LO.palm=palm;   // grip contact point in hand space
+  mkH(HSU,[-.6,0,-.8],[-.25,-.97,0]);   // under a handguard: palm up, knuckles along it, fingers around its right side
+  mkH(HSA,[0,.55,-.84],[-1,0,0]);       // angled fore grip
+  mkH(HSC,[0,.9,-.42],[-.97,0,.22]);    // pistol cup: wraps the trigger hand's fingers from the front-left, thumb along the frame
+  {const tip=new THREE.Object3D();tip.position.set(0,0,-(BL0+BLEN));H.bladePose.add(tip);LO.tip=tip}
+  const mw=H.magWorld;H.magWorld=function(){const M=LO.on&&!LO.sword&&LO.M;if(M&&M.parts&&M.parts.mag&&M.parts.mag!==H.mag){
+      const g=new THREE.Group();M.parts.mag.updateMatrixWorld(true);_lm.copy(M.parts.mag.matrixWorld).invert();M.parts.mag.traverse(o=>{if(o.isMesh&&o.material&&o.material.name==='gun-arsenal'){const c=new THREE.Mesh(o.geometry,o.material);c.castShadow=false;c.matrix.multiplyMatrices(_lm,o.matrixWorld);c.matrixAutoUpdate=false;g.add(c)}});
+      g.scale.setScalar(1.25);return g}return mw()}}
+const lvGet=()=>{const L=WB.loadout;return L&&L.vm&&L.vm.stats?L.vm:null};
+const isSword=st=>!st||st.cls==='sword';
+// Ember-12 in loadout mode: the stock pistol model wrapped as an arsenal record (right hand)
+let EMB=null;
+function emberRec(){if(EMB)return EMB;H.slideMesh.geometry.computeBoundingBox();const bb=H.slideMesh.geometry.boundingBox;
+  EMB={id:'ember12',root:H.spinG,parts:{mag:H.mag,act:H.slide},sock:{muzzle:H.gunMuz,port:H.port,magGrab:null},ember:true,
+    rest:{mag:{p:H.MAG0.clone(),q:H.mag.quaternion.clone()},act:{p:new V3(H.slide.position.x,H.slide.position.y,0),q:H.slide.quaternion.clone()}},
+    sight:new V3(0,bb.max.y+.004,bb.max.z-.006),gl:new V3(-.006,-.052,.004),glS:'cup',extra:{magDir:[0,-Math.cos(H.MGR),Math.sin(H.MGR)]},
+    pose(o){H.slide.position.z=.026*clamp(Math.max(o.fire||0,o.rack||0,o.lock||0),0,1.05)}};
+  const g=new THREE.Object3D();g.position.set(0,-.07,0);H.mag.add(g);EMB.sock.magGrab=g;return EMB}
+function modelOf(st){if(isSword(st))return null;if(st.id==='ember12'||!WB.arsenal)return emberRec();return WB.arsenal.model(st)||emberRec()}
+function readyModel(st){if(isSword(st)||st.id==='ember12'||!WB.arsenal)return true;const E=WB.arsenal.cache.get(st.id+'|'+st.attCode);if(E&&E.done)return true;
+  if(!E||!E.pending){WB.arsenal.prebuild([st]);const E2=WB.arsenal.cache.get(st.id+'|'+st.attCode);if(E2)E2.pending=true}return!!(E&&E.done)}
+function emberMods(st){const E=emberRec();if(E.kit){E.kit.inUse=false;if(E.kit.root.parent)E.kit.root.parent.remove(E.kit.root);E.kit=null}E.sock.muzzle=H.gunMuz;E.lasers=false;
+  const a=st&&st.att||{};if(!WB.arsenal||!WB.arsenal.emberKit||!(a.muzzle||a.laser))return;
+  const K=vm.emberKit(st);if(!K)return;K.inUse=true;H.spinG.add(K.root);E.kit=K;
+  if(a.muzzle&&K.sock.muzzle)E.sock.muzzle=K.sock.muzzle}
+function showWeapon(st){const old=LO.M;if(old&&!old.ember){old.inUse=false;if(old.root.parent)old.root.parent.remove(old.root)}
+  if(EMB&&EMB.kit&&!(st&&st.id==='ember12'))emberMods(null);
+  LO.st=st;LO.sword=isSword(st);LO.M=modelOf(st);const M=LO.M;
+  H.spinG.visible=!!(M&&M.ember);H.bladeMesh.visible=LO.sword;if(!LO.sword){H.trail.visible=false;H.glint.visible=false}
+  if(M&&!M.ember){M.inUse=true;H.gunPose.add(M.root);M.root.position.set(0,0,0);M.root.quaternion.identity()}
+  if(M&&M.ember){H.mag.visible=true;H.mag.position.copy(H.MAG0);H.slide.position.z=0;emberMods(st)}
+  const hp=HOLDP[st&&st.hold]||HOLDP.rifle;LO.rest.copy(mkPose(hp[0],hp[1]));for(const k in LAYS){const L=LAYS[k];LO.lay[k]=mkPose([hp[0][0]+L[0][0],hp[0][1]+L[0][1],hp[0][2]+L[0][2]],[0,0,0]);
+    LO.lay[k].q.copy(LO.rest.q).multiply(qE(_lq,L[1][0],L[1][1],L[1][2]))}
+  LO.heat=0;LO.charge=0;LO.bolt=null;LO.cylTo=LO.cyl=0;LO.alt=0;A.draw=0;LO.drawDur=Math.max(.18,(st&&st.swap||.5)*.6)}
+function loExit(){LO.on=false;if(EMB&&EMB.kit)emberMods(null);if(LO.M&&!LO.M.ember){LO.M.inUse=false;if(LO.M.root.parent)LO.M.root.parent.remove(LO.M.root)}LO.M=null;LO.st=null;LO.sw=null;
+  H.spinG.visible=true;H.bladeMesh.visible=true;H.mag.visible=true}
+// world-ish helpers: point of a model object in gun (root) space
+function rootPt(o,root,out){out.set(0,0,0);let n=o;while(n&&n!==root){n.updateMatrix();out.applyMatrix4(n.matrix);n=n.parent}return out}
+const toRig=(g,p,out)=>out.copy(p).applyQuaternion(g.q).add(g.p);
+// ADS: the gunPose (armL space) that puts the sight point on the view axis at the eye distance, gun level
+function adsPose(out,M,st){H.rig.updateMatrix();H.gun.updateMatrix();H.armL.updateMatrix();
+  _lm.multiplyMatrices(H.rig.matrix,H.gun.matrix).multiply(H.armL.matrix).invert();
+  let d=M.optic?EYE[M.optic]||.18:(st.hold==='pistol'?EYE.pistol:EYE.irons);if(st.hold==='shoulder')d=Math.max(d,.42);/* launchers: the tube stays out of the eye */M.root.updateMatrix();_lv3.copy(M.sight).applyMatrix4(M.root.matrix);_lv.set(-_lv3.x,-_lv3.y,-d-_lv3.z);
+  _lm2.compose(_lv,_lq.identity(),_one).premultiply(_lm);_lm2.decompose(out.p,out.q,_lv2);return out}
+// support-hand pose (rig space) for the model's style at its support point (+ pump travel)
+function supportPose(out,g,M,pump){const s=M.glS,o=s==='vgrip'||s==='stub'||s==='mag'||s==='nub'?HG:s==='agrip'?HSA:s==='cup'?HSC:HSU;
+  _lv.copy(M.gl);if(o===HSU)_lv.y+=.008;else if(o===HSC)_lv.x-=.018;if(s==='pump'||(M.glS==='under'&&M.act&&M.act.pump))_lv.z+=.075*pump;
+  out.q.copy(g.q).multiply(o.q);out.p.copy(o.p).add(_lv).applyQuaternion(g.q).add(g.p);return out}
+// hand pose that grips a model point p (gun space) like a vertical grip (HG), rig space
+function gripAt(out,g,p,o){o=o||HG;out.q.copy(g.q).multiply(o.q);out.p.copy(o.p).add(p).applyQuaternion(g.q).add(g.p);return out}
+const AWAY=mkPose([-.13,-.5,-.2],[.4,.3,.9]);
+function loSwitch(st){if(!LO.st){if(readyModel(st))showWeapon(st);return}   // first equip: never a synchronous build
+  if(LO.sw&&LO.sw.to.id===st.id&&LO.sw.to.attCode===st.attCode)return;
+  if(!LO.sw&&LO.st.id===st.id&&LO.st.attCode===st.attCode)return;
+  readyModel(st);const h=Math.max(.08,Math.min(.25,(st.swap||.5)*.4));
+  LO.sw={to:st,t:LO.sw&&!LO.sw.done?Math.min(LO.sw.t,h):0,h,done:false}}
+
+// gun-mode frame (after the shared rig / bob / event layers of updPilot). Returns true when it drew the frame.
+function updLoadout(dt,rd,C,LV){initLO();LO.on=true;const P=C.P,pv=A.prev;
+  const st=LV.stats;if(!LO.st){if(!readyModel(st)){H.spinG.visible=false;H.bladeMesh.visible=false;return true}showWeapon(st)}else if(!LO.sw&&(LO.st.id!==st.id||LO.st.attCode!==st.attCode))loSwitch(st);
+  let hk=0;if(LO.sw){const s=LO.sw;s.t+=dt;
+    if(!s.done){hk=sst(0,s.h,s.t);if(s.t>=s.h&&readyModel(s.to)){s.done=true;showWeapon(s.to)}else if(s.t>=s.h)s.t=s.h}
+    if(s.done)LO.sw=null}
+  if(LO.sword){H.bladeMesh.visible=true;H.spinG.visible=false;return false}
+  const M=LO.M,S=LO.st;if(!M)return false;
+  const nar=clamp(VC.aspect/1.3333,.5,1);H.gun.position.x=H.blade.position.x=-.23*(1-nar)*.6;
+  const dk=Math.max(hk,A.draw<LO.drawDur?1-eob(A.draw/LO.drawDur):0);
+  LO.ads+=((LV.ads||0)-LO.ads)*Math.min(1,dt*40);const ad=sst(0,1,LO.ads),nad=1-ad;
+  // --- timers / state
+  LO.qm=LV.qmT>=0?LV.qmT:LO.qm+dt;LO.dry+=dt;LO.shot+=dt;LO.gb+=dt;LO.blkJ+=dt;
+  LO.heat=Math.max(0,LO.heat-dt*(S.id==='furnace'?.35:.8));LO.charge+=((LV.chargeK||0)-LO.charge)*Math.min(1,dt*20);
+  LO.spin+=dt*((LV.spinK||0)*48+(S.id==='spindle'?2+LO.charge*30:0));LO.cyl+=(LO.cylTo-LO.cyl)*Math.min(1,dt*18);
+  // --- gun pose: hip rest + movement layers (fade in ADS), draw/holster
+  const g=A.gunP.copy(LO.rest),Ly=LO.lay;
+  g.blend(Ly.sprint,A.sprint*.85*nad);g.blend(Ly.slide,A.slide*nad);
+  if(A.wallW>.01&&A.wallSide>0)g.blend(Ly.wall,A.wallW*nad);
+  g.blend(Ly.vault,A.plantW*.8);g.blend(Ly.grap,A.grapW*.7*nad);
+  g.blend(Ly.slam,A.slamW*(1-sst(0,.06,A.slamHit<.3?A.slamHit:9)));
+  if(A.slamHit<.35)g.blend(Ly.slamHit,Math.sin(PI*clamp(A.slamHit/.35,0,1))*.8);
+  // reload: the gun rolls its magwell toward the eye
+  const rT=LV.reloadT,rD=Math.max(.2,LV.reloadDur||S.tac||1.5),rl=rT>=0,tilt=rl?sst(0,.2,rT)*(1-sst(rD-.22,rD,rT)):0;
+  if(tilt>0){const T=LO.tilt;g.q.multiply(qE(_lq,T[0]*tilt,T[1]*tilt,T[2]*tilt));g.p.x+=T[3]*tilt;g.p.y+=T[4]*tilt;g.p.z+=T[5]*tilt}
+  // quick melee: the gun shifts right while the free forearm strikes
+  const qk=LO.qm<.42?Math.sin(PI*clamp(LO.qm/.42,0,1)):0;g.p.x+=.03*qk;g.p.y-=.035*qk;
+  // ADS (exact: computed against the current rig transform)
+  if(ad>0){adsPose(LO.ap,M,S);g.blend(LO.ap,ad*(1-tilt))}
+  // recoil spring (scaled per weapon, damped in ADS), dry jolt
+  A.gk.step(dt);const rs=1-.55*ad;_q1.setFromEuler(eu.set(A.gk.x[3]*rs,A.gk.x[4]*rs,A.gk.x[5]*rs,'YXZ'));g.q.multiply(_q1);
+  _v.set(A.gk.x[0]*rs,A.gk.x[1]*rs,A.gk.x[2]*rs).applyQuaternion(g.q);g.p.add(_v);
+  if(LO.dry<.12){const k=Math.sin(PI*LO.dry/.12);g.q.multiply(_q1.setFromEuler(eu.set(.012*k,0,0)))}
+  if(dk>0){const hp=Ly.hol;LO.xp.copy(g).blend(hp,dk);g.copy(LO.xp)}
+  H.gunPose.position.copy(g.p);H.gunPose.quaternion.copy(g.q);
+  // --- reload choreography against the final gun pose (parts back at rest first: grab / rack sockets ride on them)
+  for(const k in M.rest){const pt=M.parts[k];if(pt){pt.position.copy(M.rest[k].p);pt.quaternion.copy(M.rest[k].q)}}
+  const R=reloadState(rl?rT:-1,rD,!!LV.reloadEmpty,S,M,LV,g);
+  // --- moving parts
+  const fire=LO.shot<.09?(LO.shot<.016?LO.shot/.016:1-(LO.shot-.016)/.074):0;
+  let bolt=0,pump=0;if(LO.bolt){const b=LO.bolt;b.t+=dt;const u=b.t/b.dur;if(u>=1)LO.bolt=null;else if(b.pump)pump=Math.sin(PI*clamp((u-.1)/.75,0,1));else bolt=u<.25?0:u<.55?sst(.25,.5,u):1-sst(.6,.85,u)}
+  pump=Math.max(pump,R.pump);
+  const glow=M.ember?1:(S.id==='furnace'?clamp(LO.heat,0,1.3):S.id==='lumen'?.35+clamp(LO.heat,0,.9):(S.id==='pike'||S.id==='glint'||S.id==='spindle')?.12+.9*LO.charge+(LO.shot<.15?.8*(1-LO.shot/.15):0):1);
+  M.pose({fire:Math.max(fire,M.ember&&LV.empty?1:0),rack:R.rack,open:Math.max(R.open,bolt),pump,spin:S.id==='mallet6'||S.id==='cudgel'?LO.cyl:LO.spin,glow,lock:M.ember&&LV.empty&&!rl?1:0});
+  if(M.parts.mag){const mg=M.parts.mag;if(R.magFollow){rootPt(M.sock.magGrab,M.root,_lv3);_lv2.copy(LO.hand).sub(g.p).applyQuaternion(_lq.copy(g.q).invert());mg.position.add(_lv2.sub(_lv3))}
+    else if(R.magOff){const d=M.extra&&M.extra.magDir||[0,-1,0];mg.position.x+=d[0]*R.magOff;mg.position.y+=d[1]*R.magOff;mg.position.z+=d[2]*R.magOff}
+    mg.visible=R.magVis&&!(M.extra&&M.extra.hideMag&&!R.magFollow&&!rl)&&!(S.rstyle==='tube'&&!rl&&LV.mag<=0)}
+  // --- right hand on the grip
+  placeHand(H.R,g,HGR);const trig=LO.shot<.09?Math.sin(clamp(LO.shot/.09,0,1)*PI):LO.dry<.1?Math.sin(PI*LO.dry/.1):0;
+  setFingers(H.R,FP.gun,FP.open,0,trig,A.t);solveArm(H.R,SHOULDER.R,POLE.R);
+  // --- left hand: support, reload path, bolt, grapple, vault plant, quick melee
+  const hp=supportPose(LO.hp,g,M,pump);let open=0;
+  if(R.w>0){hp.blend(R.pose,R.w);open=R.open2}
+  if(bolt>0||(LO.bolt&&!LO.bolt.pump)){const b=LO.bolt?LO.bolt.t/LO.bolt.dur:1,w=sst(0,.22,b)*(1-sst(.85,1,b));if(M.sock.rack){rootPt(M.sock.rack,M.root,_lv3);gripAt(LO.tp,g,_lv3,HSU);hp.blend(LO.tp,w)}}
+  if(A.grapW>.01){const gd=A.grapDir;if(P.grap){_inv.copy(C.camera.quaternion).invert();gd.copy(P.grap).sub(C.camera.position).applyQuaternion(_inv).normalize();
+      const ang=Math.acos(clamp(-gd.z,-1,1));if(ang>.62){_v.set(gd.x,gd.y,0).normalize();gd.set(_v.x*Math.sin(.62),_v.y*Math.sin(.62),-Math.cos(.62))}}
+    const gp=PS.gunGrap;gp.p.copy(SHOULDER.L).addScaledVector(gd,.54).add(_v.set(.02,.09,0));lookQ(gp.q,_v2.copy(gd).add(_v3.set(.15,.25,0)),_v3.set(-.8,.5,.3));
+    if(A.grapFire<.12)gp.p.addScaledVector(gd,-.04*Math.sin(A.grapFire/.12*PI));
+    LO.tp.q.copy(gp.q).multiply(HG.q);LO.tp.p.copy(HG.p).applyQuaternion(gp.q).add(gp.p);hp.blend(LO.tp,A.grapW);open=Math.max(open,A.grapW*.5)}
+  if(A.plantW>0){LO.tp.q.copy(PS.gunPlant.q).multiply(HG.q);LO.tp.p.copy(HG.p).applyQuaternion(PS.gunPlant.q).add(PS.gunPlant.p);hp.blend(LO.tp,A.plantW);open=Math.max(open,A.plantW)}
+  if(qk>0){LO.tp.copy(hp);LO.tp.p.set(-.03,-.13,-.5+.08*(1-qk));LO.tp.q.copy(g.q).multiply(HSA.q);hp.blend(LO.tp,qk)}
+  if(dk>0)hp.p.y-=.25*dk;
+  H.L.ha.position.copy(hp.p);H.L.ha.quaternion.copy(hp.q);H.L.W.copy(hp.p);H.L.hq.copy(hp.q);
+  setFingers(H.L,FP.gun,FP.open,open,0,A.t+.6);solveArm(H.L,SHOULDER.L,POLE.L);
+  H.L.aux.position.z=H.clawStow*(1-A.grapW)+(A.grapFire<.15?.018*Math.sin(clamp(A.grapFire/.15,0,1)*PI):0);
+  if(A.grapFire<.08&&H.gun.visible){H.gspark.visible=true;H.L.tip.getWorldPosition(_v);H.rig.worldToLocal(H.gspark.position.copy(_v));H.gspark.scale.setScalar(1+A.grapFire*20);H.gspark.rotation.z=A.grapFire*30}else H.gspark.visible=false;
+  pv.reload=rl?rT:-1;
+  return true}
+// reload choreography per style. Returns {tilt, w (left-hand weight toward pose), pose, open, open2 (fingers), rack, pump, magVis, magFollow, magOff}
+const RS={w:0,pose:new Pose(),open:0,rack:0,pump:0,magVis:true,magFollow:false,magOff:0};
+function reloadState(t,dur,empty,S,M,LV,g){const r=RS;r.w=r.open=r.rack=r.pump=r.magOff=0;r.magVis=true;r.magFollow=false;if(t<0)return r;
+  const sty=S.rstyle||'mag',tO=Math.min(S.evOut||dur*.25,dur*.6),tI=Math.min(Math.max(S.evIn||dur*.6,tO+.25),dur-.1),tR=empty&&S.evRack&&S.evRack<dur?S.evRack:-1;
+  const grabP=M.sock.magGrab?rootPt(M.sock.magGrab,M.root,new V3()):new V3(0,-.08,-.1),hp=r.pose,tp=LO.tp;
+  if(sty==='shell'){   // shell by shell through the loading port (CORE sends the final pump as a 'bolt' event)
+    const s0=S.shellStart||.5,per=Math.max(.2,S.shell||.45),u=(t-s0)/per,nC=Math.max(1,Math.ceil((dur-s0-(tR>0?.35:0))/per-.01));
+    gripAt(tp,g,grabP,HSU);const k=u<0?0:u%1;
+    if(u>=0&&u<nC){const toP=sst(0,.45,k),push=sst(.45,.7,k),ret=sst(.75,1,k);tp.p.addScaledVector(_lv.set(0,-.05,.02).applyQuaternion(g.q),1-push);
+      hp.copy(AWAY).blend(tp,toP*(1-ret));r.magFollow=r.magVis=k<.72;r.w=1}
+    else{hp.copy(AWAY);r.w=sst(0,.3,t)*(1-sst(dur-.35,dur-.05,t));r.magVis=false}}
+  else if(sty==='break'||sty==='cyl'){const tc=tR>0?tR:Math.min(dur-.05,tI+.25);r.open=sst(.02,.25,t)*(1-sst(tc-.2,tc,t));
+    r.magVis=sty==='cyl'||!(t>tO&&t<tI-.4);r.magFollow=sty==='break'&&t>=tI-.4&&t<tI-.08;
+    gripAt(tp,g,grabP,HG);hp.copy(AWAY).blend(tp,sst(tI-.42,tI-.12,t));r.w=sst(.05,.35,t)*(1-sst(tI+.05,tI+.35,t));if(r.magFollow)r.w=1}
+  else{   // magazine-like: mag, cell, drum, pistol, belt, tube
+    const d=M.extra&&M.extra.magDir||[0,-1,0],pistol=S.hold==='pistol';
+    const pullK=sst(tO-.04,tO+.12,t),awayK=sst(tO+.05,tO+.38,t),backK=sst(tI-.42,tI-.14,t),insK=sst(tI-.14,tI,t);
+    gripAt(tp,g,grabP,HG);tp.p.addScaledVector(_lv.set(d[0],d[1],d[2]).applyQuaternion(g.q),.12*(backK>0?1-insK:pullK));
+    if(t<tO+.05){hp.copy(tp);r.w=pistol?0:sst(0,Math.max(.12,tO*.8),t)}
+    else if(t<tI-.14){hp.copy(tp).blend(AWAY,awayK*(1-backK));r.w=1}
+    else{hp.copy(tp);r.w=1}
+    if(pistol&&t<tI-.42){hp.copy(AWAY);r.w=sst(tO-.25,tO+.05,t)}
+    if(t<tO-.04)r.magVis=true;
+    else if(t<tI-.42){if(pistol){r.magOff=.25*pullK;r.magVis=t<tO+.14}else{r.magFollow=true;r.magVis=t<tO+.3}}
+    else if(t<tI){r.magFollow=true;r.magVis=true}
+    if(sty==='tube'&&t<tI-.42)r.magVis=false;
+    if(sty==='belt')r.open=sst(tO-.35,tO-.1,t)*(1-sst(tI+.05,tI+.3,t));
+    if(tR>0&&t>=tI){r.rack=sst(tR-.12,tR,t)*(1-sst(tR+.02,tR+.1,t));
+      if(M.sock.rack){rootPt(M.sock.rack,M.root,_lv);gripAt(LO.xp,g,_lv,HSU);hp.blend(LO.xp,sst(tI,tR-.12,t));r.w=1-sst(tR+.06,tR+.32,t)}else r.w=1-sst(tI+.02,tI+.32,t)}
+    else if(t>=tI)r.w=1-sst(tI+.02,tI+.32,t)}
+  if(r.magFollow)LO.hand.copy(LO.palm).applyQuaternion(hp.q).add(hp.p);
+  return r}
+// sword extras (legacy blade rig): block pose, tremble on blocked hits, guard-break recoil
+const PSB={};
+function loBlade(base,dt){const LV=lvGet();if(!LV)return;if(!PSB.block){PSB.block=dirPose([.13,-.2,-.37],[-.78,.58,-.22],[.1,-.3,.95]);PSB.brk=dirPose([.27,-.07,-.3],[.35,.88,-.3],[-.7,.2,.7])}
+  if(LV.guard<LO.guard-.001)LO.blkJ=0;LO.guard=LV.guard;
+  const w=clamp(LV.blockW||0,0,1);if(w>0){LO.tp.copy(PSB.block);if(LO.blkJ<.18){const k=1-LO.blkJ/.18;LO.tp.p.x+=(Math.random()-.5)*.012*k;LO.tp.p.y+=(Math.random()-.5)*.01*k;LO.tp.p.z+=.02*k}base.blend(LO.tp,sst(0,1,w))}
+  if(LO.gb<.6)base.blend(PSB.brk,Math.sin(PI*clamp(LO.gb/.6,0,1))*.9);LO.gb+=dt;LO.blkJ+=dt}
+// legacy left hand in sword mode: rest low, quick melee jab
+function loSwordLeft(g){g.p.y-=.07;g.p.x-=.01;g.p.z+=.05;const qk=LO.qm<.42?Math.sin(PI*clamp(LO.qm/.42,0,1)):0;if(qk>0){LO.tp.copy(g);LO.tp.p.set(-.05,-.12,-.48);g.blend(LO.tp,qk)}}
+function loEv(type,a){if(!lvGet()){return false}initLO();
+  if(type==='qm'){LO.qm=0;return true}
+  if(type==='guardBreak'){LO.gb=0;return true}
+  if(type==='perfect'){A.parryOk=0;A.glintT=0;return true}
+  if(type==='block'||type==='chargeEnd'||type==='reloadStop'||type==='reload'||type==='charge'||type==='spin'){if(type==='chargeEnd')LO.charge=0;return true}
+  if(LO.sword||!LO.M)return type!=='swing'&&type!=='parry'&&type!=='shot'&&type!=='cannon'?true:false;
+  if(type==='shot'){const S=LO.st,k=(a&&a.kick!==undefined?a.kick:S.kickVm)||1;LO.shot=0;A.shotT=0;
+    const tw=LO.M.sock.muzzle2&&(LO.alt^=1);A.flashOn=tw?LO.M.sock.muzzle2:LO.M.sock.muzzle;A.flashT=S.flash===false||S.quiet?9:0;A.flashS=S.cls==='sg'||S.cls==='af'?1.35:S.cls==='pistol'?1:1.15;
+    const ads=1-.45*sst(0,1,LO.ads);A.gk.v[3]+=(6+Math.random()*1.5)*k*ads;A.gk.v[2]+=.55*k;A.gk.v[4]+=(Math.random()-.5)*1.2*k;A.gk.v[5]+=(Math.random()-.5)*1.8*k;A.rig.v[3]+=.35*k;
+    LO.heat+=S.id==='furnace'?.045:.06;if(S.id==='mallet6'||S.id==='cudgel')LO.cylTo+=TAU/6;return true}
+  if(type==='dry'){LO.dry=0;return true}
+  if(type==='bolt'){LO.bolt={t:0,dur:Math.max(.2,(a&&a.dur)||LO.st.boltT||.6),pump:!!(a&&a.pump)};return true}
+  if(type==='shell')return true;
+  return false}
+vm.equip=function(st){if(!H||!A||!st)return;initLO();loSwitch(st)};
+vm.prebuild=function(list){const L=(list||[]).filter(s=>s&&!isSword(s)&&s.id!=='ember12');return WB.arsenal?WB.arsenal.prebuild(L):{done:true}};
+vm.release=function(keep){if(!WB.arsenal)return 0;const ks=(keep||[]).map(k=>typeof k==='string'?k:k.id);if(LO.st)ks.push(LO.st.id);if(LO.sw)ks.push(LO.sw.to.id);return WB.arsenal.release(ks)};
+vm.muzzle=function(){if(!H)return null;if(!LO.on||!lvGet())return H.gunMuz;if(LO.sword)return LO.tip;const M=LO.M;if(!M)return H.gunMuz;return M.sock.muzzle2&&LO.alt?M.sock.muzzle2:M.sock.muzzle};
+vm.port=function(){if(!H)return null;if(!LO.on||!lvGet())return H.port;if(LO.sword||!LO.M||(LO.st&&LO.st.energy))return null;return LO.M.sock.port||null};
+vm.magObj=function(){if(!H)return null;if(!LO.on||!lvGet())return H.mag;if(LO.sword||!LO.M)return null;const S=LO.st;if(S&&(S.rstyle==='shell'||S.rstyle==='tube'||S.rstyle==='cyl'))return null;return LO.M.parts.mag||null};
+vm.loState=()=>LO;
+vm.emberKit=st=>{if(!H||!WB.arsenal||!WB.arsenal.emberKit)return null;const mp=rootPt(H.gunMuz,H.spinG,new V3());return WB.arsenal.emberKit(st,{f:-mp.z,y:mp.y,r:.0062})};vm.loTune={HOLDP,LAYS,EYE,HSU,HSA,HSC,HGR,mkH,reshow:()=>{if(LO.st)showWeapon(LO.st)}};
+// MECHS: swap the first-person frame arms (cannonBuilder contract: returns {spin,pod,caps,cover} built under the arm group)
+vm.frameArms=function(typeId,builder){if(!H||!H.armRig)return false;const b=typeId&&builder?builder:(vm.cannonBuilder||buildCannon);
+  for(let i=0;i<2;i++){const rg=H.armRig[i],a=rg.a,keep=H.vmuz[i];
+    for(const o of[H.rkF[i],H.rkB[i]])if(o&&o.parent)o.parent.remove(o);   // rocket flash cards ride on the pod: keep them
+    for(const c of a.children.slice()){if(c===keep)continue;a.remove(c);c.traverse(o=>{if(o.isMesh&&o.geometry)o.geometry.dispose()})}
+    const P=b(rg.s,a,MAT,vm.kit);Object.assign(rg,{spin:P.spin,pod:P.pod,caps:P.caps,cover:P.cover,X:P,podZ:P.pod.position.z,kick:0,capState:-1,podKick:0});
+    if(H.rkF[i])P.pod.add(H.rkF[i]);if(H.rkB[i])P.pod.add(H.rkB[i])}
+  return true};
+vm.preview=function(o){return WB.armory&&WB.armory.preview?WB.armory.preview(o):false};
 
 /* ---------------------------------------------------------------- slash ribbon */
 const _tb=new V3(),_tt=new V3(),_m4=new M4();
@@ -1010,12 +1232,14 @@ function drawDisplays(C,F){const x=H.dispCv.getContext('2d'),W=512,Hh=256;x.clea
   const cyan='#7fe6ff',org='#ff8a3a',hot='#ff4a2e';
   x.font='bold 16px "Chakra Petch", monospace';x.textBaseline='top';
   // left: weapons
-  dPanel(x,0,0,256,128);x.fillStyle=cyan;x.fillText('ARMS // TWIN ROTARY',12,10);
+  const ft=F.ft&&F.ft.weapon?F.ft:null;   // typed frame (js/frames.js): its weapon / ability names and the ability cooldown
+  dPanel(x,0,0,256,128);x.fillStyle=cyan;x.fillText('ARMS // '+(ft?String(ft.weapon.name).toUpperCase().slice(0,16):'TWIN ROTARY'),12,10);
   const ht=C.mheat;x.fillStyle='rgba(127,230,255,.15)';x.fillRect(12,40,232,16);x.fillStyle=ht>.75?hot:ht>.4?org:cyan;x.fillRect(12,40,232*ht,16);
   x.fillStyle='#e6fbff';x.fillText('HEAT '+Math.round(ht*100)+'%',12,62);
-  const ready=F.rocketCD<=0&&C.salvo<=0,fr=clamp(1-F.rocketCD/5,0,1);
+  const ab=ft&&ft.ability,abN=ab?String(ab.name).toUpperCase().split(' ')[0].slice(0,9):'PODS';
+  const ready=ab?!(F.abCD>0):F.rocketCD<=0&&C.salvo<=0,fr=ab?clamp(1-(F.abCD||0)/Math.max(.1,+ab.cd||1),0,1):clamp(1-F.rocketCD/5,0,1);
   for(let i=0;i<6;i++){x.fillStyle=ready||i<fr*6?org:'rgba(255,138,58,.15)';x.fillRect(12+i*38,92,30,18)}
-  x.fillStyle=ready?org:'rgba(230,251,255,.6)';x.fillText(ready?'PODS READY':'PODS '+Math.round(fr*100)+'%',140,62);
+  x.fillStyle=ready?org:'rgba(230,251,255,.6)';x.fillText(ready?abN+' READY':abN+' '+Math.round(fr*100)+'%',140,62);
   // right: mobility
   dPanel(x,256,0,256,128);x.fillStyle=cyan;x.fillText('MOBILITY // JET',268,10);
   const fu=F.jetCool>0?0:clamp(F.fuel/Math.max(1,C.jetMax),0,1);x.fillStyle='rgba(127,230,255,.15)';x.fillRect(268,40,232,16);x.fillStyle=F.jetCool>0?hot:cyan;x.fillRect(268,40,232*(F.jetCool>0?1-F.jetCool/15:fu),16);

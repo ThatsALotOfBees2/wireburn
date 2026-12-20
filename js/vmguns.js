@@ -155,13 +155,13 @@ function decalTex(){const T=WB.T;return T.once('gg-grounded-dec',()=>{const F='"
   return T.tex(c,{srgb:true,wrap:false})})}
 
 /* ------------------------------------------------------------ material */
-function makeMat(TX,DEC){
+function makeMat(TX,DEC,rows){   // rows: decal atlas rows (Ember-12 atlas: 4; the arsenal atlas shares this program with its own rows)
   const m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,metalness:0,normalMap:TX.micro,normalScale:new V2(1,1)});
-  const U={tStip:{value:TX.stip},tMask:{value:TX.mask},tDec:{value:DEC},uBare:{value:new THREE.Color().fromArray(lin(0xa9a7a4))}};
+  const U={tStip:{value:TX.stip},tMask:{value:TX.mask},tDec:{value:DEC},uBare:{value:new THREE.Color().fromArray(lin(0xa9a7a4))},uRows:{value:rows||4}};
   m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,U);
     sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute vec4 pbr;attribute vec4 aux;attribute vec2 dec;attribute float edg;\nvarying vec4 vPbr;varying vec4 vAux;varying vec2 vDec;varying float vEdg;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvPbr=pbr;vAux=aux;vDec=dec;vEdg=edg;');
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D tStip;uniform sampler2D tMask;uniform sampler2D tDec;uniform vec3 uBare;\nvarying vec4 vPbr;varying vec4 vAux;varying vec2 vDec;varying float vEdg;')
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D tStip;uniform sampler2D tMask;uniform sampler2D tDec;uniform vec3 uBare;uniform float uRows;\nvarying vec4 vPbr;varying vec4 vAux;varying vec2 vDec;varying float vEdg;')
       .replace('#include <roughnessmap_fragment>',`
 vec3 gM=texture2D(tMask,vUv*.29).rgb, gM2=texture2D(tMask,vUv*1.13+vec2(.37,.61)).rgb;
 float gW=vPbr.z*smoothstep(.45,.75,vEdg*(.3+.8*gM.r)+gM2.r*.14);
@@ -171,7 +171,7 @@ diffuseColor.rgb=mix(diffuseColor.rgb,uBare,gW);
 float roughnessFactor=clamp(vPbr.x*(.9+.2*gM.g),.05,1.);
 roughnessFactor=mix(roughnessFactor,.28,gW);
 float gIn=step(.5,vAux.w)*step(0.,vDec.x)*step(vDec.x,1.)*step(0.,vDec.y)*step(vDec.y,1.);
-vec4 gD=texture2D(tDec,vec2(clamp(vDec.x,0.,1.),(floor(vAux.w+.5)-1.+clamp(vDec.y,0.,1.))*.25));
+vec4 gD=texture2D(tDec,vec2(clamp(vDec.x,0.,1.),(floor(vAux.w+.5)-1.+clamp(vDec.y,0.,1.))/uRows));
 float gDa=gD.a*gIn;
 diffuseColor.rgb=mix(diffuseColor.rgb,gD.rgb,gDa);roughnessFactor=mix(roughnessFactor,.52,gDa);`)
       .replace('#include <metalnessmap_fragment>','float metalnessFactor=mix(vPbr.y,1.,max(gW,gDa*vPbr.z));')
@@ -337,6 +337,8 @@ function buildMag(mb){
   mb.add(XS(fil([[-.0080,.0050],[.0080,.0050],[.0080,.0280],[-.0080,.0280]],.003),-.0626,-.0619),S('alu',Object.assign({c:0x2c2c31,R:.45,ao:.8},MU)));
 }
 
+// shared hard-surface kit for js/vmarsenal.js (the 30-gun arsenal builds with the same pipeline and the same shader program)
+vm.gk={GB,XS,fil,inset,circ,PX,BX,LA,CYL,MPX,MUP,SURF,S,lin,makeTex,decalTex,makeMat,crease,flipW,sArea,ccw,BORE};
 /* ------------------------------------------------------------ the builder (same H contract as vm.js buildGun) */
 vm.gunBuilder=function(M,H,kit){
   const t0=performance.now();

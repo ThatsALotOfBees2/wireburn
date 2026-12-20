@@ -1,8 +1,10 @@
 # Wireburn
 
 A first-person blade-and-gun movement shooter that runs in the browser. Slide, dash, vault, wallrun and grapple through a
-rain-soaked neon city, cut down drones and armoured bots, parry shots back, and call down a giant mech. Play solo waves, or
-multiplayer with friends: free-for-all, 1v1 duels, 3v3 squads and 5v5 teams.
+rain-soaked neon city that breaks apart around you, cut down drones and armoured bots, block shots with your sword, and call down
+a giant mech. Build a loadout in the Armory: the sword or one of 30 guns with swappable attachments, a sidearm, an anti-frame
+launcher, and one of six mech frames. Play solo waves, or multiplayer with friends: free-for-all, 1v1 duels, 3v3 squads and
+5v5 teams.
 
 **Play:** https://thatsalotofbees2.github.io/wireburn/
 
@@ -16,15 +18,18 @@ are needed.
 | W A S D | Move |
 | Space | Jump / wallrun (in a mech: jetpack) |
 | Shift | Dash |
-| C | Slide / ground slam |
-| Left mouse | Blade (in a mech: fire) |
-| Q (hold) | Sidearm |
+| C | Slide; 3 m or more in the air: ground slam |
+| Left mouse | Fire, or swing the sword (in a mech: fire) |
+| Right mouse | Aim down sights; with the sword: hold to block shots, press just before a hit to parry (in a mech: rockets / ability) |
+| 1 2 3 / mouse wheel | Primary, secondary, anti-frame weapon |
 | R | Reload |
-| F | Parry |
-| Right mouse | Grapple (in a mech: rockets) |
+| F | Quick melee |
+| Q | Grapple |
 | V | Call your mech |
 | E | Get in / out of the mech |
 | Esc | Pause |
+
+The Armory (main menu or pause) picks your weapons, their attachments and your mech frame.
 
 ## How multiplayer works
 
